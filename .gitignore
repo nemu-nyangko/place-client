@@ -1,0 +1,4 @@
+*.log
+tmp_*.py
+.env
+node_modules/

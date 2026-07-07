@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NonePlace Canvas</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="workspace" aria-label="NonePlace 캔버스">
+        <header class="topbar">
+          <div>
+            <h1>NonePlace</h1>
+            <p id="connectionText">API 연결 대기 중</p>
+          </div>
+          <div class="endpoint">
+            <label for="apiBase">API</label>
+            <input id="apiBase" type="url" value="http://localhost:8080" autocomplete="off" />
+            <button id="connectButton" type="button">연결</button>
+          </div>
+        </header>
+
+        <div class="stage">
+          <div class="canvasPanel">
+            <div class="canvasMeta">
+              <span id="cursorText">x: -, y: -</span>
+              <span id="zoomText">확대 1x</span>
+            </div>
+            <canvas id="placeCanvas" width="512" height="512" aria-label="512x512 픽셀 캔버스"></canvas>
+          </div>
+
+          <aside class="tools" aria-label="그리기 도구">
+            <div class="toolBlock">
+              <h2>색상</h2>
+              <div id="palette" class="palette" role="radiogroup" aria-label="색상 팔레트"></div>
+            </div>
+
+            <div class="toolBlock">
+              <h2>상태</h2>
+              <dl class="statusList">
+                <div>
+                  <dt>사용자</dt>
+                  <dd id="userIdText">자동 발급</dd>
+                </div>
+                <div>
+                  <dt>쿨타임</dt>
+                  <dd id="cooldownText">확인 전</dd>
+                </div>
+                <div>
+                  <dt>WebSocket</dt>
+                  <dd id="socketText">대기</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div class="toolBlock">
+              <h2>선택 픽셀</h2>
+              <div class="pixelForm">
+                <label>
+                  X
+                  <input id="xInput" type="number" min="0" max="511" value="0" />
+                </label>
+                <label>
+                  Y
+                  <input id="yInput" type="number" min="0" max="511" value="0" />
+                </label>
+                <button id="paintButton" type="button">찍기</button>
+              </div>
+            </div>
+
+            <div class="toolBlock">
+              <h2>AI 리터치</h2>
+              <div class="retouchForm">
+                <label>
+                  너비
+                  <input id="widthInput" type="number" min="8" max="16" value="16" />
+                </label>
+                <label>
+                  높이
+                  <input id="heightInput" type="number" min="8" max="16" value="16" />
+                </label>
+                <textarea id="promptInput" rows="3" placeholder="프롬프트"></textarea>
+                <button id="retouchButton" type="button">리터치</button>
+              </div>
+            </div>
+
+            <p id="message" class="message" role="status" aria-live="polite"></p>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

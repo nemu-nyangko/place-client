@@ -2,7 +2,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
-const port = Number(process.env.PORT || 5173);
+const preferredPort = Number(process.env.PORT || 5173);
 const root = __dirname;
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -10,8 +10,8 @@ const types = {
   ".js": "application/javascript; charset=utf-8",
 };
 
-http
-  .createServer((req, res) => {
+function createStaticServer() {
+  return http.createServer((req, res) => {
     const cleanPath = req.url.split("?")[0];
     const filePath = path.join(root, cleanPath === "/" ? "index.html" : cleanPath.slice(1));
 
@@ -33,7 +33,24 @@ http
       });
       res.end(data);
     });
-  })
-  .listen(port, () => {
+  });
+}
+
+function listen(port, attemptsLeft = 10) {
+  const server = createStaticServer();
+
+  server.once("error", (error) => {
+    if (error.code === "EADDRINUSE" && attemptsLeft > 0) {
+      listen(port + 1, attemptsLeft - 1);
+      return;
+    }
+
+    throw error;
+  });
+
+  server.listen(port, () => {
     console.log(`NonePlace frontend: http://localhost:${port}`);
   });
+}
+
+listen(preferredPort);

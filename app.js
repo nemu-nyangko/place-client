@@ -1,365 +1,597 @@
-const CANVAS_SIZE = 512;
-const STORAGE_KEY = "noneplace:userId";
-const API_BASE_KEY = "noneplace:apiBase";
-const DEFAULT_PALETTE = [
-  { index: 0, name: "White", hex: "#FFFFFF" },
-  { index: 1, name: "Light Gray", hex: "#D4D7D9" },
-  { index: 2, name: "Dark Gray", hex: "#898D90" },
-  { index: 3, name: "Black", hex: "#000000" },
-  { index: 4, name: "Red", hex: "#FF4500" },
-  { index: 5, name: "Orange", hex: "#FFA800" },
-  { index: 6, name: "Yellow", hex: "#FFD635" },
-  { index: 7, name: "Light Green", hex: "#00A368" },
-  { index: 8, name: "Green", hex: "#00CC78" },
-  { index: 9, name: "Teal", hex: "#009EAA" },
-  { index: 10, name: "Light Blue", hex: "#3690EA" },
-  { index: 11, name: "Blue", hex: "#0052CC" },
-  { index: 12, name: "Indigo", hex: "#493AC1" },
-  { index: 13, name: "Purple", hex: "#811E9F" },
-  { index: 14, name: "Pink", hex: "#FF99AA" },
-  { index: 15, name: "Brown", hex: "#6D482F" },
+const WORLD_SIZE = 4096;
+const GRID_SIZE = 8;
+const MIN_ZOOM = 0.45;
+const MAX_ZOOM = 8;
+const MAX_PIXELS = 20;
+const PIXEL_REFILL_MS = 30_000;
+const MIN_RETOUCH_CELLS = 8;
+const MAX_RETOUCH_CELLS = 16;
+const API_BASE = "/api/canvas";
+
+const COLORS = [
+  "#FFFFFF", "#D4D7D9", "#898D90", "#000000",
+  "#FF4500", "#FFA800", "#FFD635", "#00A368",
+  "#00CC78", "#009EAA", "#3690EA", "#0052CC",
+  "#493AC1", "#811E9F", "#FF99AA", "#6D482F",
 ];
 
+const COLOR_NAMES = [
+  "White", "Light Gray", "Dark Gray", "Black",
+  "Red", "Orange", "Yellow", "Light Green",
+  "Green", "Teal", "Light Blue", "Blue",
+  "Indigo", "Purple", "Pink", "Brown",
+];
+
+const PIXEL_ART = [
+  { x: 176, y: 144, pattern: ["001111100", "011222110", "112222211", "122323221", "122222221", "011222110", "001111100"], colors: ["transparent", "#0f172a", "#ffd600", "#ffffff"] },
+  { x: 528, y: 352, pattern: ["00111100", "01122110", "11222211", "12233221", "12222221", "11222211", "01111110", "00100100"], colors: ["transparent", "#111827", "#10b981", "#ffffff"] },
+  { x: 928, y: 224, pattern: ["00011000", "00122100", "01222210", "12233221", "12222221", "01222210", "00111100"], colors: ["transparent", "#0f172a", "#ff4fb8", "#ffffff"] },
+  { x: 1248, y: 784, pattern: ["00111100", "01222210", "12222221", "12322321", "12222221", "01222210", "00111100"], colors: ["transparent", "#101827", "#2bb9ff", "#ffffff"] },
+];
+
+const state = {
+  view: { x: 0, y: 0, zoom: 1 },
+  mode: "pan",
+  showGrid: true,
+  selectedColor: COLORS[10],
+  selection: null,
+  draftSelection: null,
+  drag: null,
+  retouchPrompt: "",
+  retouchWidth: MIN_RETOUCH_CELLS,
+  retouchHeight: MIN_RETOUCH_CELLS,
+  availablePixels: MAX_PIXELS,
+  nextRefillAt: null,
+  status: `픽셀 ${MAX_PIXELS}/${MAX_PIXELS}`,
+  paintedCells: new Map(),
+  toastTimer: null,
+  lastCooldownToastAt: 0,
+  retouchLimitToastShown: false,
+};
+
+const root = document.querySelector("#root");
+root.innerHTML = `
+  <main class="pixel-stage" data-mode="pan" data-dragging="false">
+    <canvas class="world-canvas" width="${WORLD_SIZE}" height="${WORLD_SIZE}" aria-label="거대한 픽셀 캔버스"></canvas>
+    <div class="selection-box" hidden></div>
+
+    <div class="toolbar toolbar-left" data-stop-canvas>
+      <button type="button" class="float-button" data-action="zoom-in" aria-label="확대"><span>+</span></button>
+      <button type="button" class="float-button" data-action="zoom-out" aria-label="축소"><span>-</span></button>
+    </div>
+
+    <div class="toolbar toolbar-right" data-stop-canvas>
+      <button type="button" class="float-button" data-action="retouch" aria-label="AI 리터치" aria-pressed="false"><span>AI</span></button>
+      <button type="button" class="float-button" data-action="grid" aria-label="격자" aria-pressed="true"><span>#</span></button>
+    </div>
+
+    <section class="retouch-panel" data-stop-canvas hidden>
+      <div class="panel-head">
+        <h2>AI 리터치</h2>
+        <span class="selection-size">영역 선택</span>
+      </div>
+      <div class="input-grid">
+        <label>
+          너비
+          <input class="retouch-width" type="number" min="${MIN_RETOUCH_CELLS}" max="${MAX_RETOUCH_CELLS}" value="${MIN_RETOUCH_CELLS}" />
+        </label>
+        <label>
+          높이
+          <input class="retouch-height" type="number" min="${MIN_RETOUCH_CELLS}" max="${MAX_RETOUCH_CELLS}" value="${MIN_RETOUCH_CELLS}" />
+        </label>
+      </div>
+      <label class="prompt-field">
+        프롬프트
+        <textarea class="retouch-prompt" placeholder="예: 작은 네온 간판과 초록 픽셀 식물"></textarea>
+      </label>
+      <button type="button" class="run-retouch">리터치 실행</button>
+    </section>
+
+    <div class="paint-dock" data-stop-canvas>
+      <button type="button" class="paint-button" data-action="paint" aria-pressed="false">
+        <span class="selected-swatch"></span>
+        <span class="paint-copy">
+          <strong>Paint</strong>
+          <small class="status-text">픽셀 ${MAX_PIXELS}/${MAX_PIXELS}</small>
+        </span>
+      </button>
+    </div>
+
+    <section class="palette-panel" data-stop-canvas hidden aria-label="Paint color palette">
+      <div class="swatch-grid" role="radiogroup" aria-label="Paint colors">
+        ${COLORS.map((color, index) => `
+          <button
+            type="button"
+            class="swatch-button"
+            data-action="select-color"
+            data-color="${color}"
+            aria-label="${index}. ${COLOR_NAMES[index]}"
+            aria-checked="false"
+            role="radio"
+            style="background-color: ${color}"
+          ></button>
+        `).join("")}
+      </div>
+    </section>
+
+    <div class="toast-layer" aria-live="polite" aria-atomic="true"></div>
+  </main>
+`;
+
 const els = {
-  apiBase: document.querySelector("#apiBase"),
-  connectButton: document.querySelector("#connectButton"),
-  canvas: document.querySelector("#placeCanvas"),
-  palette: document.querySelector("#palette"),
-  connectionText: document.querySelector("#connectionText"),
-  cursorText: document.querySelector("#cursorText"),
-  zoomText: document.querySelector("#zoomText"),
-  userIdText: document.querySelector("#userIdText"),
-  cooldownText: document.querySelector("#cooldownText"),
-  socketText: document.querySelector("#socketText"),
-  xInput: document.querySelector("#xInput"),
-  yInput: document.querySelector("#yInput"),
-  widthInput: document.querySelector("#widthInput"),
-  heightInput: document.querySelector("#heightInput"),
-  promptInput: document.querySelector("#promptInput"),
-  paintButton: document.querySelector("#paintButton"),
-  retouchButton: document.querySelector("#retouchButton"),
-  message: document.querySelector("#message"),
+  stage: root.querySelector(".pixel-stage"),
+  canvas: root.querySelector(".world-canvas"),
+  selectionBox: root.querySelector(".selection-box"),
+  retouchPanel: root.querySelector(".retouch-panel"),
+  selectionSize: root.querySelector(".selection-size"),
+  retouchWidth: root.querySelector(".retouch-width"),
+  retouchHeight: root.querySelector(".retouch-height"),
+  retouchPrompt: root.querySelector(".retouch-prompt"),
+  palettePanel: root.querySelector(".palette-panel"),
+  selectedSwatch: root.querySelector(".selected-swatch"),
+  statusText: root.querySelector(".status-text"),
+  toastLayer: root.querySelector(".toast-layer"),
 };
 
 const ctx = els.canvas.getContext("2d", { alpha: false });
-ctx.imageSmoothingEnabled = false;
-
-let apiBase = localStorage.getItem(API_BASE_KEY) || els.apiBase.value;
-let userId = localStorage.getItem(STORAGE_KEY) || "";
-let selectedColor = 3;
-let palette = DEFAULT_PALETTE;
-let pixels = new Uint8Array(CANVAS_SIZE * CANVAS_SIZE);
-let imageData = ctx.createImageData(CANVAS_SIZE, CANVAS_SIZE);
-let socket = null;
-let cooldownUntil = 0;
-let cooldownTimer = null;
-
-els.apiBase.value = apiBase;
-updateUser();
-renderPalette();
-renderCanvas();
+drawWorld();
+render();
 bindEvents();
-connect();
+window.setInterval(refillPixels, 1000);
 
 function bindEvents() {
-  els.connectButton.addEventListener("click", connect);
-  els.paintButton.addEventListener("click", paintSelectedPixel);
-  els.retouchButton.addEventListener("click", retouchSelectedRegion);
-  els.canvas.addEventListener("mousemove", handleCanvasPointer);
-  els.canvas.addEventListener("click", (event) => {
-    const point = getCanvasPoint(event);
-    setSelectedPoint(point.x, point.y);
-    paintSelectedPixel();
+  els.stage.addEventListener("pointerdown", handlePointerDown);
+  els.stage.addEventListener("pointermove", handlePointerMove);
+  els.stage.addEventListener("pointerup", finishPointer);
+  els.stage.addEventListener("pointercancel", finishPointer);
+  els.stage.addEventListener("wheel", handleWheel, { passive: false });
+
+  root.querySelectorAll("[data-stop-canvas]").forEach((element) => {
+    element.addEventListener("pointerdown", (event) => event.stopPropagation());
+  });
+
+  root.addEventListener("click", (event) => {
+    const action = event.target.closest("[data-action]")?.dataset.action;
+    if (!action) return;
+
+    if (action === "zoom-in") zoomBy(1.22);
+    if (action === "zoom-out") zoomBy(1 / 1.22);
+    if (action === "paint") {
+      state.mode = state.mode === "paint" ? "pan" : "paint";
+      updateStatus();
+      render();
+    }
+    if (action === "select-color") {
+      const color = event.target.closest("[data-color]")?.dataset.color;
+      if (!color) return;
+      state.selectedColor = color;
+      state.mode = "paint";
+      updateStatus();
+      render();
+    }
+    if (action === "retouch") {
+      state.mode = state.mode === "retouch" ? "pan" : "retouch";
+      state.status = state.mode === "retouch" ? "AI 영역 선택" : pixelStatusText();
+      state.retouchLimitToastShown = false;
+      render();
+    }
+    if (action === "grid") {
+      state.showGrid = !state.showGrid;
+      drawWorld();
+      render();
+    }
+  });
+
+  els.retouchWidth.addEventListener("input", () => {
+    state.retouchWidth = clampRetouchCellInput(els.retouchWidth.value);
+    render();
+  });
+  els.retouchHeight.addEventListener("input", () => {
+    state.retouchHeight = clampRetouchCellInput(els.retouchHeight.value);
+    render();
+  });
+  els.retouchPrompt.addEventListener("input", () => {
+    state.retouchPrompt = els.retouchPrompt.value;
+  });
+  root.querySelector(".run-retouch").addEventListener("click", runRetouch);
+}
+
+function render() {
+  els.stage.dataset.mode = state.mode;
+  els.stage.dataset.dragging = String(Boolean(state.drag));
+  els.canvas.style.width = `${WORLD_SIZE}px`;
+  els.canvas.style.height = `${WORLD_SIZE}px`;
+  els.canvas.style.transform = `translate(${state.view.x}px, ${state.view.y}px) scale(${state.view.zoom})`;
+
+  const visibleSelection = state.draftSelection || (state.mode === "retouch" ? state.selection : null);
+  if (visibleSelection) {
+    els.selectionBox.hidden = false;
+    els.selectionBox.style.left = `${state.view.x + visibleSelection.x * state.view.zoom}px`;
+    els.selectionBox.style.top = `${state.view.y + visibleSelection.y * state.view.zoom}px`;
+    els.selectionBox.style.width = `${visibleSelection.width * state.view.zoom}px`;
+    els.selectionBox.style.height = `${visibleSelection.height * state.view.zoom}px`;
+  } else {
+    els.selectionBox.hidden = true;
+  }
+
+  els.retouchPanel.hidden = state.mode !== "retouch";
+  els.palettePanel.hidden = state.mode !== "paint";
+  els.selectedSwatch.style.backgroundColor = state.selectedColor;
+  els.statusText.textContent = state.status;
+  els.selectionSize.textContent = state.selection ? `${toCells(state.selection.width)}x${toCells(state.selection.height)}칸` : "영역 선택";
+  els.retouchWidth.value = state.retouchWidth;
+  els.retouchHeight.value = state.retouchHeight;
+  els.retouchPrompt.value = state.retouchPrompt;
+
+  root.querySelector('[data-action="paint"]').setAttribute("aria-pressed", String(state.mode === "paint"));
+  root.querySelector('[data-action="retouch"]').setAttribute("aria-pressed", String(state.mode === "retouch"));
+  root.querySelector('[data-action="grid"]').setAttribute("aria-pressed", String(state.showGrid));
+  root.querySelectorAll(".swatch-button").forEach((button) => {
+    button.setAttribute("aria-checked", String(button.dataset.color === state.selectedColor));
   });
 }
 
-async function connect() {
-  apiBase = stripTrailingSlash(els.apiBase.value || "http://localhost:8080");
-  els.apiBase.value = apiBase;
-  localStorage.setItem(API_BASE_KEY, apiBase);
-  setMessage("캔버스를 불러오는 중입니다.");
-  setConnection("연결 중");
+function handlePointerDown(event) {
+  if (event.target.closest("[data-stop-canvas]")) return;
 
-  try {
-    await loadPalette();
-    await loadCanvas();
-    await loadCooldown();
-    openSocket();
-    setConnection("연결됨");
-    setMessage("캔버스를 불러왔습니다.");
-  } catch (error) {
-    setConnection("연결 실패");
-    setMessage(error.message || "API 연결에 실패했습니다.", true);
-  }
-}
-
-async function loadPalette() {
-  const response = await apiFetch("/api/canvas/palette");
-  palette = await response.json();
-  renderPalette();
-  renderCanvas();
-}
-
-async function loadCanvas() {
-  const response = await apiFetch("/api/canvas", { accept: "application/octet-stream" });
-  const buffer = await response.arrayBuffer();
-  const nextPixels = new Uint8Array(buffer);
-  if (nextPixels.length !== pixels.length) {
-    throw new Error(`캔버스 크기가 올바르지 않습니다: ${nextPixels.length} bytes`);
-  }
-  pixels = nextPixels;
-  renderCanvas();
-}
-
-async function loadCooldown() {
-  const response = await apiFetch("/api/canvas/cooldown");
-  const data = await response.json();
-  updateUser(data.userId);
-  setCooldown(data.active ? data.remainingSeconds : 0);
-}
-
-async function paintSelectedPixel() {
-  const body = {
-    x: clampNumber(els.xInput.value, 0, 511),
-    y: clampNumber(els.yInput.value, 0, 511),
-    color: selectedColor,
-  };
-  setSelectedPoint(body.x, body.y);
-  setMessage("픽셀을 기록하는 중입니다.");
-
-  try {
-    const response = await apiFetch("/api/canvas/pixel", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    const data = await response.json();
-    updateUser(data.userId);
-    applyPixel(body.x, body.y, body.color);
-    setCooldown(300);
-    setMessage(`픽셀을 기록했습니다. offset ${data.offset}`);
-  } catch (error) {
-    await handleMutationError(error);
-  }
-}
-
-async function retouchSelectedRegion() {
-  const body = {
-    x: clampNumber(els.xInput.value, 0, 511),
-    y: clampNumber(els.yInput.value, 0, 511),
-    width: clampNumber(els.widthInput.value, 8, 16),
-    height: clampNumber(els.heightInput.value, 8, 16),
-    prompt: els.promptInput.value.trim(),
+  els.stage.setPointerCapture(event.pointerId);
+  const point = screenToWorld(event);
+  state.drag = {
+    id: event.pointerId,
+    mode: state.mode,
+    startPoint: point,
+    lastClient: { x: event.clientX, y: event.clientY },
+    startView: { ...state.view },
+    moved: false,
   };
 
-  if (body.x + body.width > CANVAS_SIZE || body.y + body.height > CANVAS_SIZE) {
-    setMessage("선택 영역이 캔버스 경계를 벗어납니다.", true);
+  if (state.mode === "paint") {
+    paintAtPoint(point);
+  }
+
+  render();
+}
+
+function handlePointerMove(event) {
+  const drag = state.drag;
+  if (!drag || drag.id !== event.pointerId) return;
+
+  const movedEnough = Math.abs(event.clientX - drag.lastClient.x) > 3 || Math.abs(event.clientY - drag.lastClient.y) > 3;
+  drag.moved = drag.moved || movedEnough;
+
+  if (drag.mode === "retouch") {
+    const next = selectionFromPoints(drag.startPoint, screenToWorld(event));
+    state.draftSelection = next.selection;
+    state.retouchWidth = toCells(next.selection.width);
+    state.retouchHeight = toCells(next.selection.height);
+    if (next.wasLimited && !state.retouchLimitToastShown) {
+      state.retouchLimitToastShown = true;
+      showToast("AI 리터치 범위는 8x8~16x16칸입니다.");
+    }
+    render();
     return;
   }
 
-  setMessage("AI 리터치를 요청하는 중입니다.");
-  try {
-    const response = await apiFetch("/api/canvas/ai-retouch", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    const data = await response.json();
-    updateUser(data.userId);
-    setCooldown(900);
-    setMessage("AI 리터치 요청이 완료되었습니다.");
-  } catch (error) {
-    await handleMutationError(error);
-  }
-}
-
-async function apiFetch(path, options = {}) {
-  const headers = new Headers(options.headers || {});
-  headers.set("Accept", options.accept || "application/json");
-  if (options.body) headers.set("Content-Type", "application/json");
-  if (userId) headers.set("X-User-Id", userId);
-
-  const response = await fetch(`${apiBase}${path}`, { ...options, headers });
-  const nextUserId = response.headers.get("X-User-Id");
-  if (nextUserId) updateUser(nextUserId);
-
-  if (!response.ok) {
-    const error = new Error(`HTTP ${response.status}`);
-    error.response = response;
-    throw error;
-  }
-  return response;
-}
-
-async function handleMutationError(error) {
-  const response = error.response;
-  if (!response) {
-    setMessage(error.message || "요청에 실패했습니다.", true);
+  if (drag.mode === "paint") {
+    paintAtPoint(screenToWorld(event));
     return;
   }
 
-  let body = {};
+  state.view = {
+    ...drag.startView,
+    x: drag.startView.x + event.clientX - drag.lastClient.x,
+    y: drag.startView.y + event.clientY - drag.lastClient.y,
+  };
+  render();
+}
+
+function finishPointer(event) {
+  const drag = state.drag;
+  if (!drag || drag.id !== event.pointerId) return;
+
+  if (drag.mode === "retouch") {
+    if (drag.moved && state.draftSelection) {
+      state.selection = state.draftSelection;
+      state.retouchWidth = toCells(state.selection.width);
+      state.retouchHeight = toCells(state.selection.height);
+      state.status = `AI 영역 ${state.retouchWidth}x${state.retouchHeight}칸`;
+    } else {
+      closeRetouch();
+    }
+  }
+
+  state.draftSelection = null;
+  state.drag = null;
+  render();
+}
+
+function handleWheel(event) {
+  event.preventDefault();
+  zoomBy(event.deltaY < 0 ? 1.16 : 1 / 1.16, { x: event.clientX, y: event.clientY });
+}
+
+function zoomBy(factor, anchor = { x: window.innerWidth / 2, y: window.innerHeight / 2 }) {
+  const nextZoom = clamp(state.view.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+  const worldX = (anchor.x - state.view.x) / state.view.zoom;
+  const worldY = (anchor.y - state.view.y) / state.view.zoom;
+  state.view = {
+    zoom: nextZoom,
+    x: anchor.x - worldX * nextZoom,
+    y: anchor.y - worldY * nextZoom,
+  };
+  render();
+}
+
+async function runRetouch() {
+  if (!state.selection) {
+    showToast("먼저 리터치할 영역을 선택해 주세요.");
+    return;
+  }
+
+  if (!isRetouchSizeValid(state.retouchWidth, state.retouchHeight)) {
+    showToast("AI 리터치 범위는 8x8~16x16칸입니다.");
+    return;
+  }
+
+  const payload = {
+    x: state.selection.x,
+    y: state.selection.y,
+    width: Number(state.retouchWidth) * GRID_SIZE,
+    height: Number(state.retouchHeight) * GRID_SIZE,
+    prompt: state.retouchPrompt.trim(),
+  };
+
+  state.status = "AI 리터치 요청 중";
+  render();
+
   try {
-    body = await response.json();
-  } catch {
-    body = {};
-  }
-
-  if (response.status === 429 && typeof body.remainingSeconds === "number") {
-    updateUser(body.userId);
-    setCooldown(body.remainingSeconds);
-  }
-
-  setMessage(body.error || `요청에 실패했습니다. HTTP ${response.status}`, true);
-}
-
-function openSocket() {
-  if (socket) socket.close();
-
-  const socketUrl = `${apiBase.replace(/^http/, "ws")}/ws-canvas`;
-  socket = new WebSocket(socketUrl);
-  setSocket("연결 중");
-
-  socket.addEventListener("open", () => setSocket("연결됨"));
-  socket.addEventListener("close", () => setSocket("닫힘"));
-  socket.addEventListener("error", () => setSocket("오류"));
-  socket.addEventListener("message", (event) => {
-    try {
-      const payload = JSON.parse(event.data);
-      if (payload.type === "REGION_UPDATE") {
-        applyRegion(payload);
-      } else {
-        applyPixel(payload.x, payload.y, payload.color);
-      }
-    } catch {
-      setMessage("알 수 없는 WebSocket 메시지를 받았습니다.", true);
-    }
-  });
-}
-
-function renderPalette() {
-  els.palette.innerHTML = "";
-  for (const color of palette) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "swatch";
-    button.style.setProperty("--swatch", color.hex);
-    button.title = `${color.index}. ${color.name} ${color.hex}`;
-    button.setAttribute("role", "radio");
-    button.setAttribute("aria-label", `${color.name} ${color.hex}`);
-    button.setAttribute("aria-checked", String(color.index === selectedColor));
-    button.addEventListener("click", () => {
-      selectedColor = color.index;
-      renderPalette();
+    const response = await fetch(`${API_BASE}/ai-retouch`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
     });
-    els.palette.append(button);
-  }
-}
 
-function renderCanvas() {
-  const data = imageData.data;
-  for (let i = 0; i < pixels.length; i += 1) {
-    const color = palette[pixels[i]] || palette[0];
-    const offset = i * 4;
-    data[offset] = parseInt(color.hex.slice(1, 3), 16);
-    data[offset + 1] = parseInt(color.hex.slice(3, 5), 16);
-    data[offset + 2] = parseInt(color.hex.slice(5, 7), 16);
-    data[offset + 3] = 255;
-  }
-  ctx.putImageData(imageData, 0, 0);
-}
-
-function applyPixel(x, y, color) {
-  if (!isInCanvas(x, y)) return;
-  pixels[y * CANVAS_SIZE + x] = color;
-  renderCanvas();
-}
-
-function applyRegion(payload) {
-  const { x, y, width, height, pixels: regionPixels } = payload;
-  if (!isInCanvas(x, y) || !Array.isArray(regionPixels)) return;
-
-  for (let row = 0; row < height; row += 1) {
-    for (let col = 0; col < width; col += 1) {
-      const sourceIndex = row * width + col;
-      const targetX = x + col;
-      const targetY = y + row;
-      if (isInCanvas(targetX, targetY)) {
-        pixels[targetY * CANVAS_SIZE + targetX] = regionPixels[sourceIndex] || 0;
-      }
+    if (!response.ok) {
+      throw new Error(await getResponseError(response));
     }
+
+    state.status = "AI 리터치 완료";
+    showToast("AI 리터치 요청이 완료됐습니다.", "success");
+  } catch (error) {
+    state.status = "AI 리터치 실패";
+    showToast(`API 오류: ${error.message || "연결에 실패했습니다."}`);
+  } finally {
+    render();
   }
-  renderCanvas();
 }
 
-function handleCanvasPointer(event) {
-  const point = getCanvasPoint(event);
-  els.cursorText.textContent = `x: ${point.x}, y: ${point.y}`;
-  const rect = els.canvas.getBoundingClientRect();
-  els.zoomText.textContent = `확대 ${(rect.width / CANVAS_SIZE).toFixed(2)}x`;
+function closeRetouch() {
+  state.mode = "pan";
+  state.draftSelection = null;
+  updateStatus();
 }
 
-function getCanvasPoint(event) {
-  const rect = els.canvas.getBoundingClientRect();
+function screenToWorld(event) {
   return {
-    x: clampNumber(((event.clientX - rect.left) / rect.width) * CANVAS_SIZE, 0, 511),
-    y: clampNumber(((event.clientY - rect.top) / rect.height) * CANVAS_SIZE, 0, 511),
+    x: snapToGrid(Math.floor((event.clientX - state.view.x) / state.view.zoom)),
+    y: snapToGrid(Math.floor((event.clientY - state.view.y) / state.view.zoom)),
   };
 }
 
-function setSelectedPoint(x, y) {
-  els.xInput.value = x;
-  els.yInput.value = y;
-  els.cursorText.textContent = `x: ${x}, y: ${y}`;
+function selectionFromPoints(start, end) {
+  const x = clamp(snapToGrid(Math.min(start.x, end.x)), 0, WORLD_SIZE - GRID_SIZE);
+  const y = clamp(snapToGrid(Math.min(start.y, end.y)), 0, WORLD_SIZE - GRID_SIZE);
+  const requestedWidth = snapToGrid(Math.abs(end.x - start.x)) + GRID_SIZE;
+  const requestedHeight = snapToGrid(Math.abs(end.y - start.y)) + GRID_SIZE;
+  const minSize = MIN_RETOUCH_CELLS * GRID_SIZE;
+  const maxSize = MAX_RETOUCH_CELLS * GRID_SIZE;
+  const width = clamp(requestedWidth, minSize, Math.min(maxSize, WORLD_SIZE - x));
+  const height = clamp(requestedHeight, minSize, Math.min(maxSize, WORLD_SIZE - y));
+  return {
+    selection: { x, y, width, height },
+    wasLimited: requestedWidth > maxSize || requestedHeight > maxSize,
+  };
 }
 
-function setCooldown(seconds) {
-  cooldownUntil = Date.now() + seconds * 1000;
-  tickCooldown();
-  clearInterval(cooldownTimer);
-  cooldownTimer = setInterval(tickCooldown, 1000);
+function paintAtPoint(point) {
+  const x = clamp(snapToGrid(point.x), 0, WORLD_SIZE - GRID_SIZE);
+  const y = clamp(snapToGrid(point.y), 0, WORLD_SIZE - GRID_SIZE);
+  const key = `${x}:${y}`;
+  if (state.paintedCells.get(key) === state.selectedColor) return;
+
+  if (state.availablePixels <= 0) {
+    showCooldownToast();
+    updateStatus();
+    render();
+    return;
+  }
+
+  state.paintedCells.set(key, state.selectedColor);
+  state.availablePixels -= 1;
+  if (state.availablePixels < MAX_PIXELS && state.nextRefillAt === null) {
+    state.nextRefillAt = Date.now() + PIXEL_REFILL_MS;
+  }
+  updateStatus();
+  drawWorld();
+  render();
 }
 
-function tickCooldown() {
-  const remaining = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
-  els.cooldownText.textContent = remaining > 0 ? `${remaining}초` : "없음";
-  els.paintButton.disabled = remaining > 0;
-  els.retouchButton.disabled = remaining > 0;
-  if (remaining === 0 && cooldownTimer) {
-    clearInterval(cooldownTimer);
-    cooldownTimer = null;
+function refillPixels() {
+  if (state.availablePixels >= MAX_PIXELS || state.nextRefillAt === null) return;
+  if (Date.now() < state.nextRefillAt) {
+    updateStatus();
+    render();
+    return;
+  }
+
+  state.availablePixels = Math.min(MAX_PIXELS, state.availablePixels + 1);
+  state.nextRefillAt = state.availablePixels < MAX_PIXELS ? Date.now() + PIXEL_REFILL_MS : null;
+  updateStatus();
+  render();
+}
+
+function updateStatus() {
+  state.status = pixelStatusText();
+}
+
+function pixelStatusText() {
+  if (state.availablePixels >= MAX_PIXELS || state.nextRefillAt === null) {
+    return `픽셀 ${state.availablePixels}/${MAX_PIXELS}`;
+  }
+
+  const seconds = Math.max(0, Math.ceil((state.nextRefillAt - Date.now()) / 1000));
+  return `픽셀 ${state.availablePixels}/${MAX_PIXELS} · ${seconds}초`;
+}
+
+function drawWorld() {
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+  ctx.fillStyle = "#fdfefe";
+  ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+
+  ctx.fillStyle = "#eefbff";
+  for (let y = 0; y < WORLD_SIZE; y += GRID_SIZE) {
+    for (let x = 0; x < WORLD_SIZE; x += GRID_SIZE) {
+      if ((x / GRID_SIZE + y / GRID_SIZE) % 2 === 0) {
+        ctx.fillRect(x, y, GRID_SIZE, GRID_SIZE);
+      }
+    }
+  }
+
+  for (let i = 0; i < 2400; i += 1) {
+    const x = snapToGrid((i * 73 + 41) % WORLD_SIZE);
+    const y = snapToGrid((i * 137 + 19) % WORLD_SIZE);
+    ctx.fillStyle = COLORS[(i * 7 + y) % COLORS.length];
+    ctx.fillRect(x, y, GRID_SIZE, GRID_SIZE);
+  }
+
+  ctx.fillStyle = "#111827";
+  ctx.fillRect(304, 624, 256, 32);
+  ctx.fillRect(304, 656, 32, 128);
+  ctx.fillRect(528, 656, 32, 128);
+  ctx.fillStyle = "#29cc7a";
+  ctx.fillRect(320, 640, 224, 128);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(352, 672, 48, 48);
+  ctx.fillRect(464, 672, 48, 48);
+  ctx.fillStyle = "#111827";
+  ctx.fillRect(368, 688, 16, 16);
+  ctx.fillRect(480, 688, 16, 16);
+
+  PIXEL_ART.forEach((art) => drawPixelArt(art));
+  drawPixelArt({
+    x: 624,
+    y: 528,
+    pattern: [
+      "10101110111011101110",
+      "11101010101010101010",
+      "10101110111011101110",
+      "10101000100010001000",
+      "10101110111011101110",
+    ],
+    colors: ["transparent", "#0f172a"],
+  });
+
+  ctx.fillStyle = "#1e88ff";
+  ctx.fillRect(624, 624, 512, 16);
+  ctx.fillStyle = "#10b981";
+  ctx.fillRect(624, 656, 384, 16);
+
+  state.paintedCells.forEach((color, key) => {
+    const [x, y] = key.split(":").map(Number);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, GRID_SIZE, GRID_SIZE);
+  });
+
+  if (state.showGrid) {
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.13)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= WORLD_SIZE; x += GRID_SIZE) {
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, WORLD_SIZE);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= WORLD_SIZE; y += GRID_SIZE) {
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(WORLD_SIZE, y + 0.5);
+      ctx.stroke();
+    }
   }
 }
 
-function updateUser(nextUserId) {
-  if (nextUserId) {
-    userId = nextUserId;
-    localStorage.setItem(STORAGE_KEY, userId);
+function drawPixelArt(art) {
+  art.pattern.forEach((row, rowIndex) => {
+    [...row].forEach((token, colIndex) => {
+      const color = art.colors[Number(token)];
+      if (!color || color === "transparent") return;
+      ctx.fillStyle = color;
+      ctx.fillRect(art.x + colIndex * GRID_SIZE, art.y + rowIndex * GRID_SIZE, GRID_SIZE, GRID_SIZE);
+    });
+  });
+}
+
+async function getResponseError(response) {
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    const body = await response.json().catch(() => ({}));
+    return body.error || body.message || `HTTP ${response.status}`;
   }
-  els.userIdText.textContent = userId || "자동 발급";
+
+  const text = await response.text().catch(() => "");
+  return text.trim() || `HTTP ${response.status}`;
 }
 
-function setConnection(text) {
-  els.connectionText.textContent = `API ${text}`;
+function showToast(message, variant = "error") {
+  window.clearTimeout(state.toastTimer);
+  els.toastLayer.innerHTML = "";
+
+  const toast = document.createElement("div");
+  toast.className = `toast toast-${variant}`;
+  toast.textContent = message;
+  els.toastLayer.append(toast);
+
+  state.toastTimer = window.setTimeout(() => {
+    toast.classList.add("toast-exit");
+    window.setTimeout(() => toast.remove(), 180);
+  }, 3600);
 }
 
-function setSocket(text) {
-  els.socketText.textContent = text;
+function showCooldownToast() {
+  const now = Date.now();
+  if (now - state.lastCooldownToastAt < 1200) return;
+  state.lastCooldownToastAt = now;
+  showToast("픽셀 쿨타임 중입니다. 30초마다 1개씩 충전됩니다.");
 }
 
-function setMessage(text, isError = false) {
-  els.message.textContent = text;
-  els.message.classList.toggle("error", isError);
-}
-
-function stripTrailingSlash(value) {
-  return value.trim().replace(/\/+$/, "");
-}
-
-function clampNumber(value, min, max) {
+function clampRetouchCellInput(value) {
   const next = Math.floor(Number(value));
-  if (Number.isNaN(next)) return min;
-  return Math.min(max, Math.max(min, next));
+  if (Number.isNaN(next)) return MIN_RETOUCH_CELLS;
+  if (next < MIN_RETOUCH_CELLS || next > MAX_RETOUCH_CELLS) {
+    showToast("AI 리터치 범위는 8x8~16x16칸입니다.");
+  }
+  return clamp(next, MIN_RETOUCH_CELLS, MAX_RETOUCH_CELLS);
 }
 
-function isInCanvas(x, y) {
-  return x >= 0 && y >= 0 && x < CANVAS_SIZE && y < CANVAS_SIZE;
+function toCells(value) {
+  return Math.max(MIN_RETOUCH_CELLS, Math.ceil(value / GRID_SIZE));
+}
+
+function isRetouchSizeValid(width, height) {
+  return width >= MIN_RETOUCH_CELLS
+    && height >= MIN_RETOUCH_CELLS
+    && width <= MAX_RETOUCH_CELLS
+    && height <= MAX_RETOUCH_CELLS;
+}
+
+function snapToGrid(value) {
+  return Math.floor(value / GRID_SIZE) * GRID_SIZE;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
 }

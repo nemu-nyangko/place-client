@@ -3,13 +3,13 @@ const CANVAS_CELLS = 512;
 const GRID_SIZE = 8;
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 8;
-const MAX_PIXELS = 20;
+const DEFAULT_MAX_PIXELS = 20;
 const PIXEL_REFILL_MS = 30_000;
 const MIN_RETOUCH_CELLS = 8;
 const MAX_RETOUCH_CELLS = 16;
 const USER_ID_KEY = "userId";
 
-const API_BASE_URL = "";
+const API_BASE_URL = "http://localhost:8080";
 const CANVAS_API_PATH = "/api/canvas";
 const WS_CANVAS_PATH = "/ws-canvas";
 
@@ -45,12 +45,13 @@ const state = {
   retouchPrompt: "",
   retouchWidth: MIN_RETOUCH_CELLS,
   retouchHeight: MIN_RETOUCH_CELLS,
-  // UX-only local quota display: keep the current 20 pixels / 30 seconds refill UI.
-  // The backend remains authoritative. 429 responses and /cooldown update apiCooldownUntil.
-  availablePixels: MAX_PIXELS,
+  // UX-only local stock display. The backend is authoritative for stock limits:
+  // /cooldown, successful /pixel responses, and 429 responses refresh these values.
+  availablePixels: DEFAULT_MAX_PIXELS,
+  maxPixels: DEFAULT_MAX_PIXELS,
   nextRefillAt: null,
   apiCooldownUntil: 0,
-  status: `픽셀 ${MAX_PIXELS}/${MAX_PIXELS}`,
+  status: `픽셀 ${DEFAULT_MAX_PIXELS}/${DEFAULT_MAX_PIXELS}`,
   colors: [...DEFAULT_COLORS],
   colorNames: [...DEFAULT_COLOR_NAMES],
   canvasPixels: new Uint8Array(CANVAS_CELLS * CANVAS_CELLS),
@@ -105,7 +106,7 @@ root.innerHTML = `
         <span class="selected-swatch"></span>
         <span class="paint-copy">
           <strong>Paint</strong>
-          <small class="status-text">픽셀 ${MAX_PIXELS}/${MAX_PIXELS}</small>
+          <small class="status-text">픽셀 ${DEFAULT_MAX_PIXELS}/${DEFAULT_MAX_PIXELS}</small>
         </span>
       </button>
     </div>
@@ -307,13 +308,11 @@ async function loadCooldown() {
     if (!response.ok) return;
 
     const data = await response.json();
-    if (data?.active && typeof data.remainingSeconds === "number") {
-      applyApiCooldown(data.remainingSeconds);
-      updateStatus();
-      render();
-    }
+    applyStockState(data);
+    updateStatus();
+    render();
   } catch {
-    // Cooldown preload is best-effort. The server still enforces limits on mutation APIs.
+    // Stock preload is best-effort. The server still enforces limits on mutation APIs.
   }
 }
 
@@ -514,11 +513,14 @@ async function paintAtPoint(point) {
 
   if (state.pendingPaints.has(key) || getCanvasPixel(x, y) === state.selectedColorIndex) return;
 
-  if (state.availablePixels <= 0 || Date.now() < state.apiCooldownUntil) {
-    showCooldownToast();
-    updateStatus();
-    render();
-    return;
+  if (state.availablePixels <= 0) {
+    await loadCooldown();
+    if (state.availablePixels <= 0) {
+      showCooldownToast();
+      updateStatus();
+      render();
+      return;
+    }
   }
 
   state.pendingPaints.add(key);
@@ -538,10 +540,7 @@ async function paintAtPoint(point) {
     }
 
     applyPixelUpdate({ x, y, color: state.selectedColorIndex });
-    state.availablePixels -= 1;
-    if (state.availablePixels < MAX_PIXELS && state.nextRefillAt === null) {
-      state.nextRefillAt = Date.now() + PIXEL_REFILL_MS;
-    }
+    applyStockState(await response.json().catch(() => null));
     updateStatus();
   } catch (error) {
     showToast(`픽셀 기록 실패: ${error.message || "API 요청에 실패했습니다."}`);
@@ -552,15 +551,15 @@ async function paintAtPoint(point) {
 }
 
 function refillPixels() {
-  if (state.availablePixels >= MAX_PIXELS || state.nextRefillAt === null) return;
+  if (state.availablePixels >= state.maxPixels || state.nextRefillAt === null) return;
   if (Date.now() < state.nextRefillAt) {
     updateStatus();
     render();
     return;
   }
 
-  state.availablePixels = Math.min(MAX_PIXELS, state.availablePixels + 1);
-  state.nextRefillAt = state.availablePixels < MAX_PIXELS ? Date.now() + PIXEL_REFILL_MS : null;
+  state.availablePixels = Math.min(state.maxPixels, state.availablePixels + 1);
+  state.nextRefillAt = state.availablePixels < state.maxPixels ? Date.now() + PIXEL_REFILL_MS : null;
   updateStatus();
   render();
 }
@@ -572,15 +571,15 @@ function updateStatus() {
 function pixelStatusText() {
   const apiCooldownSeconds = Math.max(0, Math.ceil((state.apiCooldownUntil - Date.now()) / 1000));
   if (apiCooldownSeconds > 0) {
-    return `픽셀 ${state.availablePixels}/${MAX_PIXELS} · API ${apiCooldownSeconds}초`;
+    return `픽셀 ${state.availablePixels}/${state.maxPixels} · AI ${apiCooldownSeconds}초`;
   }
 
-  if (state.availablePixels >= MAX_PIXELS || state.nextRefillAt === null) {
-    return `픽셀 ${state.availablePixels}/${MAX_PIXELS}`;
+  if (state.availablePixels >= state.maxPixels || state.nextRefillAt === null) {
+    return `픽셀 ${state.availablePixels}/${state.maxPixels}`;
   }
 
   const seconds = Math.max(0, Math.ceil((state.nextRefillAt - Date.now()) / 1000));
-  return `픽셀 ${state.availablePixels}/${MAX_PIXELS} · ${seconds}초`;
+  return `픽셀 ${state.availablePixels}/${state.maxPixels} · ${seconds}초`;
 }
 
 function drawWorld() {
@@ -779,9 +778,6 @@ function saveUserIdFromResponse(response) {
 async function handleApiError(response) {
   const message = await getResponseError(response);
   if (response.status === 429) {
-    if (state.apiCooldownUntil <= Date.now()) {
-      applyApiCooldown(message);
-    }
     showCooldownToast();
     updateStatus();
     render();
@@ -806,14 +802,37 @@ async function getResponseError(response) {
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
     const body = await response.json().catch(() => ({}));
+    applyStockState(body);
     if (typeof body.remainingSeconds === "number") {
       state.apiCooldownUntil = Date.now() + body.remainingSeconds * 1000;
     }
-    return body.error || body.message || body.remainingSeconds || `HTTP ${response.status}`;
+    return body.error || body.message || body.remainingSeconds || body.secondsUntilNextCharge || `HTTP ${response.status}`;
   }
 
   const text = await response.text().catch(() => "");
   return text.trim() || `HTTP ${response.status}`;
+}
+
+function applyStockState(data) {
+  if (!data || typeof data !== "object") return;
+
+  if (typeof data.userId === "string" && data.userId) {
+    localStorage.setItem(USER_ID_KEY, data.userId);
+  }
+
+  if (typeof data.maxStock === "number" && Number.isFinite(data.maxStock)) {
+    state.maxPixels = clamp(Math.floor(data.maxStock), 1, 999);
+  }
+
+  if (typeof data.stock === "number" && Number.isFinite(data.stock)) {
+    state.availablePixels = clamp(Math.floor(data.stock), 0, state.maxPixels);
+  }
+
+  if (typeof data.secondsUntilNextCharge === "number" && Number.isFinite(data.secondsUntilNextCharge)) {
+    state.nextRefillAt = data.secondsUntilNextCharge > 0
+      ? Date.now() + data.secondsUntilNextCharge * 1000
+      : null;
+  }
 }
 
 function getApiUrl(path) {
@@ -850,7 +869,11 @@ function showCooldownToast() {
   const now = Date.now();
   if (now - state.lastCooldownToastAt < 1200) return;
   state.lastCooldownToastAt = now;
-  showToast("픽셀 쿨타임 중입니다. 프론트 기준으로 30초마다 1개씩 충전됩니다.");
+  if (Date.now() < state.apiCooldownUntil) {
+    showToast("AI 리터치 쿨타임 중입니다. 서버 제한이 해제된 뒤 다시 시도해 주세요.");
+    return;
+  }
+  showToast("픽셀 스톡이 부족합니다. 서버 기준 충전 상태를 기다려 주세요.");
 }
 
 function clampRetouchCellInput(value) {

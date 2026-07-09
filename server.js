@@ -10,6 +10,9 @@ const types = {
   ".js": "application/javascript; charset=utf-8",
 };
 
+// Static frontend server only.
+// Backend API requests are made by the browser to API_BASE_URL in app.js.
+// This file intentionally does not implement /api/canvas or /ws-canvas.
 function createStaticServer() {
   return http.createServer((req, res) => {
     const cleanPath = req.url.split("?")[0];

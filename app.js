@@ -1,4 +1,5 @@
 const WORLD_SIZE = 4096;
+const CANVAS_CELLS = 512;
 const GRID_SIZE = 8;
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 8;
@@ -6,16 +7,20 @@ const MAX_PIXELS = 20;
 const PIXEL_REFILL_MS = 30_000;
 const MIN_RETOUCH_CELLS = 8;
 const MAX_RETOUCH_CELLS = 16;
-const API_BASE = "/api/canvas";
+const USER_ID_KEY = "userId";
 
-const COLORS = [
+const API_BASE_URL = "";
+const CANVAS_API_PATH = "/api/canvas";
+const WS_CANVAS_PATH = "/ws-canvas";
+
+const DEFAULT_COLORS = [
   "#FFFFFF", "#D4D7D9", "#898D90", "#000000",
   "#FF4500", "#FFA800", "#FFD635", "#00A368",
   "#00CC78", "#009EAA", "#3690EA", "#0052CC",
   "#493AC1", "#811E9F", "#FF99AA", "#6D482F",
 ];
 
-const COLOR_NAMES = [
+const DEFAULT_COLOR_NAMES = [
   "White", "Light Gray", "Dark Gray", "Black",
   "Red", "Orange", "Yellow", "Light Green",
   "Green", "Teal", "Light Blue", "Blue",
@@ -33,17 +38,25 @@ const state = {
   view: { x: 0, y: 0, zoom: 1 },
   mode: "pan",
   showGrid: true,
-  selectedColor: COLORS[10],
+  selectedColorIndex: 10,
   selection: null,
   draftSelection: null,
   drag: null,
   retouchPrompt: "",
   retouchWidth: MIN_RETOUCH_CELLS,
   retouchHeight: MIN_RETOUCH_CELLS,
+  // UX-only local quota display: keep the current 20 pixels / 30 seconds refill UI.
+  // The backend remains authoritative. 429 responses and /cooldown update apiCooldownUntil.
   availablePixels: MAX_PIXELS,
   nextRefillAt: null,
+  apiCooldownUntil: 0,
   status: `픽셀 ${MAX_PIXELS}/${MAX_PIXELS}`,
-  paintedCells: new Map(),
+  colors: [...DEFAULT_COLORS],
+  colorNames: [...DEFAULT_COLOR_NAMES],
+  canvasPixels: new Uint8Array(CANVAS_CELLS * CANVAS_CELLS),
+  hasServerCanvas: false,
+  pendingPaints: new Set(),
+  socket: null,
   toastTimer: null,
   lastCooldownToastAt: 0,
   retouchLimitToastShown: false,
@@ -99,18 +112,7 @@ root.innerHTML = `
 
     <section class="palette-panel" data-stop-canvas hidden aria-label="Paint color palette">
       <div class="swatch-grid" role="radiogroup" aria-label="Paint colors">
-        ${COLORS.map((color, index) => `
-          <button
-            type="button"
-            class="swatch-button"
-            data-action="select-color"
-            data-color="${color}"
-            aria-label="${index}. ${COLOR_NAMES[index]}"
-            aria-checked="false"
-            role="radio"
-            style="background-color: ${color}"
-          ></button>
-        `).join("")}
+        ${renderSwatchButtons()}
       </div>
     </section>
 
@@ -128,16 +130,24 @@ const els = {
   retouchHeight: root.querySelector(".retouch-height"),
   retouchPrompt: root.querySelector(".retouch-prompt"),
   palettePanel: root.querySelector(".palette-panel"),
+  swatchGrid: root.querySelector(".swatch-grid"),
   selectedSwatch: root.querySelector(".selected-swatch"),
   statusText: root.querySelector(".status-text"),
   toastLayer: root.querySelector(".toast-layer"),
 };
 
 const ctx = els.canvas.getContext("2d", { alpha: false });
-drawWorld();
-render();
-bindEvents();
-window.setInterval(refillPixels, 1000);
+init();
+
+async function init() {
+  drawWorld();
+  render();
+  bindEvents();
+  window.setInterval(refillPixels, 1000);
+  await Promise.allSettled([loadPalette(), loadCooldown()]);
+  await loadCanvas();
+  connectCanvasSocket();
+}
 
 function bindEvents() {
   els.stage.addEventListener("pointerdown", handlePointerDown);
@@ -162,9 +172,9 @@ function bindEvents() {
       render();
     }
     if (action === "select-color") {
-      const color = event.target.closest("[data-color]")?.dataset.color;
-      if (!color) return;
-      state.selectedColor = color;
+      const colorIndex = Number(event.target.closest("[data-color-index]")?.dataset.colorIndex);
+      if (!Number.isInteger(colorIndex) || !isColorIndex(colorIndex)) return;
+      state.selectedColorIndex = colorIndex;
       state.mode = "paint";
       updateStatus();
       render();
@@ -216,7 +226,7 @@ function render() {
 
   els.retouchPanel.hidden = state.mode !== "retouch";
   els.palettePanel.hidden = state.mode !== "paint";
-  els.selectedSwatch.style.backgroundColor = state.selectedColor;
+  els.selectedSwatch.style.backgroundColor = getColorHex(state.selectedColorIndex);
   els.statusText.textContent = state.status;
   els.selectionSize.textContent = state.selection ? `${toCells(state.selection.width)}x${toCells(state.selection.height)}칸` : "영역 선택";
   els.retouchWidth.value = state.retouchWidth;
@@ -227,8 +237,107 @@ function render() {
   root.querySelector('[data-action="retouch"]').setAttribute("aria-pressed", String(state.mode === "retouch"));
   root.querySelector('[data-action="grid"]').setAttribute("aria-pressed", String(state.showGrid));
   root.querySelectorAll(".swatch-button").forEach((button) => {
-    button.setAttribute("aria-checked", String(button.dataset.color === state.selectedColor));
+    button.setAttribute("aria-checked", String(Number(button.dataset.colorIndex) === state.selectedColorIndex));
   });
+}
+
+function renderPalette() {
+  els.swatchGrid.innerHTML = renderSwatchButtons();
+}
+
+function renderSwatchButtons() {
+  return state.colors.map((color, index) => `
+    <button
+      type="button"
+      class="swatch-button"
+      data-action="select-color"
+      data-color-index="${index}"
+      aria-label="${index}. ${state.colorNames[index] || `Color ${index}`}"
+      aria-checked="false"
+      role="radio"
+      style="background-color: ${color}"
+    ></button>
+  `).join("");
+}
+
+async function loadPalette() {
+  try {
+    const response = await apiFetch(`${CANVAS_API_PATH}/palette`);
+    if (!response.ok) return;
+
+    const palette = normalizePalette(await response.json());
+    if (!palette) return;
+
+    state.colors = palette.colors;
+    state.colorNames = palette.names;
+    if (!isColorIndex(state.selectedColorIndex)) {
+      state.selectedColorIndex = 0;
+    }
+    renderPalette();
+    drawWorld();
+    render();
+  } catch {
+    state.colors = [...DEFAULT_COLORS];
+    state.colorNames = [...DEFAULT_COLOR_NAMES];
+  }
+}
+
+function normalizePalette(palette) {
+  if (!Array.isArray(palette) || palette.length === 0) return null;
+
+  const colors = [...DEFAULT_COLORS];
+  const names = [...DEFAULT_COLOR_NAMES];
+
+  for (let fallbackIndex = 0; fallbackIndex < palette.length; fallbackIndex += 1) {
+    const item = palette[fallbackIndex];
+    const index = Number.isInteger(item?.index) ? item.index : fallbackIndex;
+    const hex = typeof item === "string" ? item : item?.hex;
+    if (!isColorIndex(index) || !isHexColor(hex)) continue;
+
+    colors[index] = hex.toUpperCase();
+    names[index] = typeof item?.name === "string" && item.name.trim() ? item.name : names[index];
+  }
+
+  return { colors, names };
+}
+
+async function loadCooldown() {
+  try {
+    const response = await apiFetch(`${CANVAS_API_PATH}/cooldown`);
+    if (!response.ok) return;
+
+    const data = await response.json();
+    if (data?.active && typeof data.remainingSeconds === "number") {
+      applyApiCooldown(data.remainingSeconds);
+      updateStatus();
+      render();
+    }
+  } catch {
+    // Cooldown preload is best-effort. The server still enforces limits on mutation APIs.
+  }
+}
+
+async function loadCanvas() {
+  try {
+    const response = await apiFetch(CANVAS_API_PATH, {
+      headers: { Accept: "application/octet-stream" },
+    });
+    const buffer = await response.arrayBuffer();
+    const pixels = new Uint8Array(buffer);
+    if (pixels.length !== CANVAS_CELLS * CANVAS_CELLS) {
+      throw new Error(`Invalid canvas size: ${pixels.length} bytes`);
+    }
+
+    state.canvasPixels = pixels;
+    state.hasServerCanvas = true;
+    drawWorld();
+    render();
+  } catch (error) {
+    state.hasServerCanvas = false;
+    drawWorld();
+    render();
+    showToast("캔버스 API 연결에 실패해 데모 캔버스를 표시합니다.");
+  }
 }
 
 function handlePointerDown(event) {
@@ -334,10 +443,10 @@ async function runRetouch() {
   }
 
   const payload = {
-    x: state.selection.x,
-    y: state.selection.y,
-    width: Number(state.retouchWidth) * GRID_SIZE,
-    height: Number(state.retouchHeight) * GRID_SIZE,
+    x: toCellCoord(state.selection.x),
+    y: toCellCoord(state.selection.y),
+    width: Number(state.retouchWidth),
+    height: Number(state.retouchHeight),
     prompt: state.retouchPrompt.trim(),
   };
 
@@ -345,24 +454,24 @@ async function runRetouch() {
   render();
 
   try {
-    const response = await fetch(`${API_BASE}/ai-retouch`, {
+    const response = await apiFetch(`${CANVAS_API_PATH}/ai-retouch`, {
       method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
       body: JSON.stringify(payload),
     });
 
     if (!response.ok) {
-      throw new Error(await getResponseError(response));
+      await handleApiError(response);
+      return;
     }
 
     state.status = "AI 리터치 완료";
     showToast("AI 리터치 요청이 완료됐습니다.", "success");
+    if (!isCanvasSocketOpen()) {
+      await loadCanvas();
+    }
   } catch (error) {
     state.status = "AI 리터치 실패";
-    showToast(`API 오류: ${error.message || "연결에 실패했습니다."}`);
+    showToast(`API 오류: ${error.message || "요청에 실패했습니다."}`);
   } finally {
     render();
   }
@@ -376,8 +485,8 @@ function closeRetouch() {
 
 function screenToWorld(event) {
   return {
-    x: snapToGrid(Math.floor((event.clientX - state.view.x) / state.view.zoom)),
-    y: snapToGrid(Math.floor((event.clientY - state.view.y) / state.view.zoom)),
+    x: clamp(snapToGrid(Math.floor((event.clientX - state.view.x) / state.view.zoom)), 0, WORLD_SIZE - GRID_SIZE),
+    y: clamp(snapToGrid(Math.floor((event.clientY - state.view.y) / state.view.zoom)), 0, WORLD_SIZE - GRID_SIZE),
   };
 }
 
@@ -396,27 +505,50 @@ function selectionFromPoints(start, end) {
   };
 }
 
-function paintAtPoint(point) {
-  const x = clamp(snapToGrid(point.x), 0, WORLD_SIZE - GRID_SIZE);
-  const y = clamp(snapToGrid(point.y), 0, WORLD_SIZE - GRID_SIZE);
+async function paintAtPoint(point) {
+  const worldX = clamp(snapToGrid(point.x), 0, WORLD_SIZE - GRID_SIZE);
+  const worldY = clamp(snapToGrid(point.y), 0, WORLD_SIZE - GRID_SIZE);
+  const x = toCellCoord(worldX);
+  const y = toCellCoord(worldY);
   const key = `${x}:${y}`;
-  if (state.paintedCells.get(key) === state.selectedColor) return;
 
-  if (state.availablePixels <= 0) {
+  if (state.pendingPaints.has(key) || getCanvasPixel(x, y) === state.selectedColorIndex) return;
+
+  if (state.availablePixels <= 0 || Date.now() < state.apiCooldownUntil) {
     showCooldownToast();
     updateStatus();
     render();
     return;
   }
 
-  state.paintedCells.set(key, state.selectedColor);
-  state.availablePixels -= 1;
-  if (state.availablePixels < MAX_PIXELS && state.nextRefillAt === null) {
-    state.nextRefillAt = Date.now() + PIXEL_REFILL_MS;
+  state.pendingPaints.add(key);
+  try {
+    const response = await apiFetch(`${CANVAS_API_PATH}/pixel`, {
+      method: "POST",
+      body: JSON.stringify({
+        x,
+        y,
+        color: state.selectedColorIndex,
+      }),
+    });
+
+    if (!response.ok) {
+      await handleApiError(response);
+      return;
+    }
+
+    applyPixelUpdate({ x, y, color: state.selectedColorIndex });
+    state.availablePixels -= 1;
+    if (state.availablePixels < MAX_PIXELS && state.nextRefillAt === null) {
+      state.nextRefillAt = Date.now() + PIXEL_REFILL_MS;
+    }
+    updateStatus();
+  } catch (error) {
+    showToast(`픽셀 기록 실패: ${error.message || "API 요청에 실패했습니다."}`);
+  } finally {
+    state.pendingPaints.delete(key);
+    render();
   }
-  updateStatus();
-  drawWorld();
-  render();
 }
 
 function refillPixels() {
@@ -438,6 +570,11 @@ function updateStatus() {
 }
 
 function pixelStatusText() {
+  const apiCooldownSeconds = Math.max(0, Math.ceil((state.apiCooldownUntil - Date.now()) / 1000));
+  if (apiCooldownSeconds > 0) {
+    return `픽셀 ${state.availablePixels}/${MAX_PIXELS} · API ${apiCooldownSeconds}초`;
+  }
+
   if (state.availablePixels >= MAX_PIXELS || state.nextRefillAt === null) {
     return `픽셀 ${state.availablePixels}/${MAX_PIXELS}`;
   }
@@ -452,6 +589,27 @@ function drawWorld() {
   ctx.fillStyle = "#fdfefe";
   ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
 
+  if (state.hasServerCanvas) {
+    drawServerCanvas();
+  } else {
+    drawDemoCanvas();
+  }
+
+  if (state.showGrid) {
+    drawGrid();
+  }
+}
+
+function drawServerCanvas() {
+  for (let y = 0; y < CANVAS_CELLS; y += 1) {
+    for (let x = 0; x < CANVAS_CELLS; x += 1) {
+      ctx.fillStyle = getColorHex(getCanvasPixel(x, y));
+      ctx.fillRect(toWorldCoord(x), toWorldCoord(y), GRID_SIZE, GRID_SIZE);
+    }
+  }
+}
+
+function drawDemoCanvas() {
   ctx.fillStyle = "#eefbff";
   for (let y = 0; y < WORLD_SIZE; y += GRID_SIZE) {
     for (let x = 0; x < WORLD_SIZE; x += GRID_SIZE) {
@@ -464,7 +622,7 @@ function drawWorld() {
   for (let i = 0; i < 2400; i += 1) {
     const x = snapToGrid((i * 73 + 41) % WORLD_SIZE);
     const y = snapToGrid((i * 137 + 19) % WORLD_SIZE);
-    ctx.fillStyle = COLORS[(i * 7 + y) % COLORS.length];
+    ctx.fillStyle = state.colors[(i * 7 + y) % state.colors.length];
     ctx.fillRect(x, y, GRID_SIZE, GRID_SIZE);
   }
 
@@ -499,28 +657,22 @@ function drawWorld() {
   ctx.fillRect(624, 624, 512, 16);
   ctx.fillStyle = "#10b981";
   ctx.fillRect(624, 656, 384, 16);
+}
 
-  state.paintedCells.forEach((color, key) => {
-    const [x, y] = key.split(":").map(Number);
-    ctx.fillStyle = color;
-    ctx.fillRect(x, y, GRID_SIZE, GRID_SIZE);
-  });
-
-  if (state.showGrid) {
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.13)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= WORLD_SIZE; x += GRID_SIZE) {
-      ctx.beginPath();
-      ctx.moveTo(x + 0.5, 0);
-      ctx.lineTo(x + 0.5, WORLD_SIZE);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= WORLD_SIZE; y += GRID_SIZE) {
-      ctx.beginPath();
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(WORLD_SIZE, y + 0.5);
-      ctx.stroke();
-    }
+function drawGrid() {
+  ctx.strokeStyle = "rgba(15, 23, 42, 0.13)";
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= WORLD_SIZE; x += GRID_SIZE) {
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, 0);
+    ctx.lineTo(x + 0.5, WORLD_SIZE);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= WORLD_SIZE; y += GRID_SIZE) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(WORLD_SIZE, y + 0.5);
+    ctx.stroke();
   }
 }
 
@@ -535,15 +687,148 @@ function drawPixelArt(art) {
   });
 }
 
+function connectCanvasSocket() {
+  try {
+    const socket = new WebSocket(getWebSocketUrl());
+    state.socket = socket;
+
+    socket.addEventListener("message", (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        if (payload.type === "REGION_UPDATE") {
+          applyRegionUpdate(payload);
+        } else {
+          applyPixelUpdate(payload);
+        }
+      } catch {
+        showToast("잘못된 캔버스 업데이트 메시지를 무시했습니다.");
+      }
+    });
+
+    socket.addEventListener("error", () => {
+      state.socket = null;
+    });
+    socket.addEventListener("close", () => {
+      state.socket = null;
+    });
+  } catch {
+    state.socket = null;
+  }
+}
+
+function applyPixelUpdate(payload) {
+  const x = Number(payload.x);
+  const y = Number(payload.y);
+  const color = Number(payload.color);
+  if (!isCellCoord(x) || !isCellCoord(y) || !isColorIndex(color)) return;
+
+  state.canvasPixels[y * CANVAS_CELLS + x] = color;
+  state.hasServerCanvas = true;
+  drawWorld();
+}
+
+function applyRegionUpdate(payload) {
+  const x = Number(payload.x);
+  const y = Number(payload.y);
+  const width = Number(payload.width);
+  const height = Number(payload.height);
+  if (!isCellCoord(x) || !isCellCoord(y) || width <= 0 || height <= 0 || !Array.isArray(payload.pixels)) return;
+
+  for (let row = 0; row < height; row += 1) {
+    for (let col = 0; col < width; col += 1) {
+      const targetX = x + col;
+      const targetY = y + row;
+      const color = Number(payload.pixels[row * width + col]);
+      if (isCellCoord(targetX) && isCellCoord(targetY) && isColorIndex(color)) {
+        state.canvasPixels[targetY * CANVAS_CELLS + targetX] = color;
+      }
+    }
+  }
+
+  state.hasServerCanvas = true;
+  drawWorld();
+  render();
+}
+
+async function apiFetch(path, options = {}) {
+  const response = await fetch(getApiUrl(path), {
+    ...options,
+    headers: getApiHeaders(options.headers, options.body),
+  });
+  saveUserIdFromResponse(response);
+  return response;
+}
+
+function getApiHeaders(headers = {}, hasBody = false) {
+  const userId = localStorage.getItem(USER_ID_KEY);
+  return {
+    Accept: "application/json",
+    ...(hasBody ? { "Content-Type": "application/json" } : {}),
+    ...(userId ? { "X-User-Id": userId } : {}),
+    ...headers,
+  };
+}
+
+function saveUserIdFromResponse(response) {
+  const userId = response.headers.get("X-User-Id");
+  if (userId) {
+    localStorage.setItem(USER_ID_KEY, userId);
+  }
+}
+
+async function handleApiError(response) {
+  const message = await getResponseError(response);
+  if (response.status === 429) {
+    if (state.apiCooldownUntil <= Date.now()) {
+      applyApiCooldown(message);
+    }
+    showCooldownToast();
+    updateStatus();
+    render();
+    return;
+  }
+
+  showToast(`API 오류: ${message}`);
+}
+
+function applyApiCooldown(message) {
+  if (typeof message === "number") {
+    state.apiCooldownUntil = Date.now() + message * 1000;
+    return;
+  }
+
+  const match = String(message).match(/(\d+)/);
+  const seconds = match ? Number(match[1]) : 30;
+  state.apiCooldownUntil = Date.now() + seconds * 1000;
+}
+
 async function getResponseError(response) {
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
     const body = await response.json().catch(() => ({}));
-    return body.error || body.message || `HTTP ${response.status}`;
+    if (typeof body.remainingSeconds === "number") {
+      state.apiCooldownUntil = Date.now() + body.remainingSeconds * 1000;
+    }
+    return body.error || body.message || body.remainingSeconds || `HTTP ${response.status}`;
   }
 
   const text = await response.text().catch(() => "");
   return text.trim() || `HTTP ${response.status}`;
+}
+
+function getApiUrl(path) {
+  return `${API_BASE_URL}${path}`;
+}
+
+function getWebSocketUrl() {
+  const base = API_BASE_URL || window.location.origin;
+  const url = new URL(WS_CANVAS_PATH, base);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.toString();
+}
+
+function isCanvasSocketOpen() {
+  return state.socket?.readyState === WebSocket.OPEN;
 }
 
 function showToast(message, variant = "error") {
@@ -565,7 +850,7 @@ function showCooldownToast() {
   const now = Date.now();
   if (now - state.lastCooldownToastAt < 1200) return;
   state.lastCooldownToastAt = now;
-  showToast("픽셀 쿨타임 중입니다. 30초마다 1개씩 충전됩니다.");
+  showToast("픽셀 쿨타임 중입니다. 프론트 기준으로 30초마다 1개씩 충전됩니다.");
 }
 
 function clampRetouchCellInput(value) {
@@ -577,6 +862,23 @@ function clampRetouchCellInput(value) {
   return clamp(next, MIN_RETOUCH_CELLS, MAX_RETOUCH_CELLS);
 }
 
+function getCanvasPixel(x, y) {
+  if (!isCellCoord(x) || !isCellCoord(y)) return 0;
+  return state.canvasPixels[y * CANVAS_CELLS + x] || 0;
+}
+
+function getColorHex(index) {
+  return state.colors[isColorIndex(index) ? index : 0];
+}
+
+function toCellCoord(value) {
+  return clamp(Math.floor(value / GRID_SIZE), 0, CANVAS_CELLS - 1);
+}
+
+function toWorldCoord(cell) {
+  return cell * GRID_SIZE;
+}
+
 function toCells(value) {
   return Math.max(MIN_RETOUCH_CELLS, Math.ceil(value / GRID_SIZE));
 }
@@ -586,6 +888,18 @@ function isRetouchSizeValid(width, height) {
     && height >= MIN_RETOUCH_CELLS
     && width <= MAX_RETOUCH_CELLS
     && height <= MAX_RETOUCH_CELLS;
+}
+
+function isCellCoord(value) {
+  return Number.isInteger(value) && value >= 0 && value < CANVAS_CELLS;
+}
+
+function isColorIndex(value) {
+  return Number.isInteger(value) && value >= 0 && value < state.colors.length;
+}
+
+function isHexColor(value) {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 }
 
 function snapToGrid(value) {

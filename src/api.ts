@@ -126,6 +126,25 @@ export const aiRetouch = (x: number, y: number, width: number, height: number, p
 export const aiCooldown = () =>
   request<{ available: boolean; remainingSeconds: number }>('/api/canvas/ai-retouch/cooldown')
 
+export interface AdminAccount {
+  accountId: string
+  name: string | null
+  grade: number | null
+  classNum: number | null
+  number: number | null
+  lastSeen: number
+  online: boolean
+  admin: boolean
+  /** 서버 설정(ADMIN_IDS)으로 지정된 관리자: 사이트에서 해제 불가 */
+  fixedAdmin: boolean
+}
+
+export const adminAccounts = () => request<{ accounts: AdminAccount[]; now: number }>('/api/admin/accounts')
+export const setAdmin = (accountId: string, admin: boolean) =>
+  request<{ accountId: string; admin: boolean }>(`/api/admin/admins/${encodeURIComponent(accountId)}`, {
+    method: admin ? 'PUT' : 'DELETE',
+  })
+
 export function loginUrl(): string {
   const returnTo = window.location.origin + window.location.pathname + window.location.search
   return `${API_BASE}/api/auth/datagsm/login?return_to=${encodeURIComponent(returnTo)}`

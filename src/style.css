@@ -187,6 +187,99 @@ button { font: inherit; cursor: pointer; }
   color: var(--text);
   font-weight: 700;
 }
+#account-admin {
+  margin-top: 4px;
+  padding: 9px 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 214, 53, 0.35);
+  background: rgba(255, 214, 53, 0.08);
+  color: #ffd635;
+  font-weight: 700;
+}
+#account-admin[hidden] { display: none; }
+
+/* 관리자 메뉴 */
+#admin {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  left: 12px;
+  right: 12px;
+  z-index: 11;
+  max-width: 460px;
+  margin-left: auto;
+  max-height: min(70dvh, 560px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(27, 30, 37, 0.98);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  animation: pop 0.15s ease-out;
+}
+#admin[hidden] { display: none; }
+.admin-head { display: flex; align-items: center; gap: 8px; }
+.admin-head b { font-size: 15px; white-space: nowrap; }
+#admin-refresh { font-size: 18px; line-height: 1; }
+#admin-summary { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.admin-head button {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 15px;
+}
+#admin-search {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+}
+#admin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#admin-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+#admin-list li.empty { justify-content: center; color: var(--muted); font-size: 13px; background: transparent; }
+.acc-main { flex: 1; min-width: 0; }
+.acc-name { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acc-name .tag { margin-left: 6px; font-size: 11px; font-weight: 700; color: #ffd635; }
+.acc-sub { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.acc-sub .on { color: var(--ok); }
+#admin-list li button {
+  flex: none;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+#admin-list li button.grant { border-color: rgba(255, 214, 53, 0.4); color: #ffd635; }
+#admin-list li button.revoke { color: #ff8a80; border-color: rgba(255, 138, 128, 0.35); }
+#admin-list li button:disabled { opacity: 0.5; }
+.admin-hint { margin: 0; font-size: 11px; color: var(--muted); }
+
 #account-logout { background: transparent; color: #ff8a80; border-color: rgba(255, 138, 128, 0.35); }
 
 /* Bottom sheet */

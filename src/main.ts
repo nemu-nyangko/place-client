@@ -7,6 +7,9 @@ import {
   ensureSession,
   fetchCanvas,
   fetchMe,
+  adminAccounts,
+  setAdmin,
+  type AdminAccount,
   loginUrl,
   pixelInfo,
   placePixel,
@@ -896,6 +899,7 @@ function setAccountOpen(open: boolean) {
   $('account-school').textContent = me.grade ? `${me.grade}학년 ${me.classNum ?? '?'}반 ${me.number ?? '?'}번` : ''
   // 관리자 지정 등에 쓰는 DataGSM 계정 번호를 본인이 확인할 수 있게
   $('account-id').textContent = me.userId.replace(/^m:/, '')
+  $('account-admin').hidden = !me.admin
 }
 $<HTMLButtonElement>('account-close').addEventListener('click', () => setAccountOpen(false))
 $<HTMLButtonElement>('account-logout').addEventListener('click', () => {
@@ -904,7 +908,120 @@ $<HTMLButtonElement>('account-logout').addEventListener('click', () => {
 })
 document.addEventListener('pointerdown', (e) => {
   if (!accountEl.hidden && !accountEl.contains(e.target as Node) && e.target !== userChip) setAccountOpen(false)
+  if (!adminEl.hidden && !adminEl.contains(e.target as Node)) adminEl.hidden = true
 })
+
+// 관리자 메뉴: 로그인한 계정 확인 + 관리자 지정/해제
+const adminEl = $<HTMLDivElement>('admin')
+const adminList = $<HTMLUListElement>('admin-list')
+const adminSearch = $<HTMLInputElement>('admin-search')
+let adminData: AdminAccount[] = []
+let adminNow = Date.now()
+
+function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return '방금'
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`
+  return `${Math.floor(s / 86400)}일 전`
+}
+
+function renderAdminList() {
+  const q = adminSearch.value.trim()
+  const rows = adminData.filter((a) => !q || (a.name ?? '').includes(q) || a.accountId.includes(q))
+  const online = adminData.filter((a) => a.online).length
+  $('admin-summary').textContent = `${adminData.length}명 · 접속 ${online}`
+  adminList.replaceChildren()
+  if (!rows.length) {
+    const li = document.createElement('li')
+    li.className = 'empty'
+    li.textContent = adminData.length ? '찾는 계정이 없어요' : '아직 로그인한 계정이 없어요'
+    adminList.append(li)
+    return
+  }
+  const myId = me?.userId.replace(/^m:/, '')
+  for (const a of rows) {
+    const li = document.createElement('li')
+    const main = document.createElement('div')
+    main.className = 'acc-main'
+    const name = document.createElement('div')
+    name.className = 'acc-name'
+    name.textContent = a.name ?? '회원'
+    if (a.admin || a.accountId === myId) {
+      const tag = document.createElement('span')
+      tag.className = 'tag'
+      tag.textContent = [a.accountId === myId ? '나' : '', a.admin ? '관리자' : ''].filter(Boolean).join(' · ')
+      name.append(tag)
+    }
+    const sub = document.createElement('div')
+    sub.className = 'acc-sub'
+    const school = a.grade ? `${a.grade}-${a.classNum ?? '?'}-${a.number ?? '?'} · ` : ''
+    const status = document.createElement('span')
+    if (a.online) status.className = 'on'
+    status.textContent = a.online ? '● 접속 중' : ago(adminNow - a.lastSeen)
+    sub.append(`${school}#${a.accountId} · `, status)
+    main.append(name, sub)
+
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    if (a.fixedAdmin) {
+      btn.textContent = '고정'
+      btn.disabled = true
+      btn.title = '서버 설정으로 지정된 관리자'
+    } else if (a.admin) {
+      btn.textContent = '해제'
+      btn.className = 'revoke'
+    } else {
+      btn.textContent = '관리자 지정'
+      btn.className = 'grant'
+    }
+    btn.addEventListener('click', () => toggleAdmin(a, btn))
+    li.append(main, btn)
+    adminList.append(li)
+  }
+}
+
+async function toggleAdmin(a: AdminAccount, btn: HTMLButtonElement) {
+  btn.disabled = true
+  const grant = !a.admin
+  try {
+    await setAdmin(a.accountId, grant)
+    a.admin = grant
+    toast(`${a.name ?? '회원'}(#${a.accountId}) ${grant ? '관리자로 지정했어요' : '관리자를 해제했어요'}`)
+    if (a.accountId === me?.userId.replace(/^m:/, '')) {
+      await refreshMe()
+      if (!me?.admin) adminEl.hidden = true
+    }
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : '바꾸지 못했어요. 다시 시도해 주세요.')
+  }
+  renderAdminList()
+}
+
+async function loadAdmin() {
+  try {
+    const res = await adminAccounts()
+    adminData = res.accounts
+    adminNow = res.now
+    renderAdminList()
+  } catch (e) {
+    toast(e instanceof ApiError && e.status === 403 ? '관리자만 볼 수 있어요' : '목록을 불러오지 못했어요')
+    if (e instanceof ApiError && e.status === 403) adminEl.hidden = true
+  }
+}
+
+$<HTMLButtonElement>('account-admin').addEventListener('click', () => {
+  setAccountOpen(false)
+  adminEl.hidden = false
+  adminSearch.value = ''
+  adminData = []
+  adminList.replaceChildren()
+  $('admin-summary').textContent = '불러오는 중…'
+  loadAdmin()
+})
+$<HTMLButtonElement>('admin-refresh').addEventListener('click', loadAdmin)
+$<HTMLButtonElement>('admin-close').addEventListener('click', () => (adminEl.hidden = true))
+adminSearch.addEventListener('input', renderAdminList)
 
 userChip.addEventListener('click', () => {
   if (me?.type === 'MEMBER') {
@@ -934,3 +1051,7 @@ setTimeout(() => {
 }, 2500)
 boot()
 setInterval(tickStock, 250)
+// 회원은 1분마다 내 정보를 다시 받는다: 관리자 화면의 '접속 중' 표시 + 관리자 지정/해제가 새로고침 없이 반영
+setInterval(() => {
+  if (document.visibilityState === 'visible' && me?.type === 'MEMBER') refreshMe()
+}, 60_000)

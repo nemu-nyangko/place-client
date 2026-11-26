@@ -14,13 +14,15 @@ import {
   type Me,
   type StockInfo,
 } from './api'
-import { Board, PALETTE, SIZE, View, clamp } from './board'
+import { Board, PALETTE, SIZE, Screen, View, clamp } from './board'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
 const viewport = $<HTMLDivElement>('viewport')
-const board = new Board($<HTMLCanvasElement>('board'))
+const board = new Board()
 const view = new View()
+const screen = new Screen($<HTMLCanvasElement>('board'), board, view)
+board.onDirty = () => screen.request()
 const reticle = $<HTMLDivElement>('reticle')
 const regionBox = $<HTMLDivElement>('region')
 const sheet = $<HTMLElement>('sheet')
@@ -79,12 +81,15 @@ function vibrate(ms: number) {
 
 // ───────────────────────── view / overlay ─────────────────────────
 function layoutSheet() {
-  document.documentElement.style.setProperty('--sheet-h', `${sheet.offsetHeight}px`)
+  const sheetH = sheet.offsetHeight
+  document.documentElement.style.setProperty('--sheet-h', `${sheetH}px`)
+  document.documentElement.style.setProperty('--area-h', `${innerHeight - sheetH}px`)
+  view.setArea(innerWidth, innerHeight - sheetH)
 }
 
 function render() {
-  const t = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
-  board.element.style.transform = t
+  screen.request()
+  renderZoomBar()
   if (selected && !aiMode) {
     reticle.hidden = false
     const pad = view.scale < 4 ? 2 : 0
@@ -110,7 +115,7 @@ let urlTimer = 0
 function scheduleUrlUpdate() {
   clearTimeout(urlTimer)
   urlTimer = window.setTimeout(() => {
-    const [cx, cy] = view.toCanvas(window.innerWidth / 2, window.innerHeight / 2)
+    const [cx, cy] = view.toCanvas(view.areaW / 2, view.areaH / 2)
     const p = new URLSearchParams(location.search)
     p.set('x', String(clamp(cx, 0, SIZE - 1)))
     p.set('y', String(clamp(cy, 0, SIZE - 1)))
@@ -125,11 +130,54 @@ function initialView() {
   const y = Number(p.get('y'))
   const z = Number(p.get('z'))
   if (p.has('x') && p.has('y') && Number.isFinite(x) && Number.isFinite(y)) {
-    view.centerOn(clamp(x, 0, SIZE - 1), clamp(y, 0, SIZE - 1), Number.isFinite(z) && z > 0 ? z : 8, innerWidth, innerHeight)
+    view.centerOn(clamp(x, 0, SIZE - 1), clamp(y, 0, SIZE - 1), Number.isFinite(z) && z > 0 ? z : 8)
   } else {
-    view.fit(innerWidth, innerHeight - sheet.offsetHeight * 0.6)
+    view.fit()
   }
 }
+
+// ───────────────────────── zoom bar (오른쪽 확대/축소 바) ─────────────────────────
+const zoomTrack = $<HTMLDivElement>('zoom-track')
+const zoomThumb = $<HTMLDivElement>('zoom-thumb')
+const zoomFill = $<HTMLDivElement>('zoom-fill')
+
+function renderZoomBar() {
+  const t = Math.round(view.level * 1000) / 10
+  zoomThumb.style.bottom = `${t}%`
+  zoomFill.style.height = `${t}%`
+}
+
+function zoomFromTrack(clientY: number) {
+  const r = zoomTrack.getBoundingClientRect()
+  view.zoomTo(view.scaleForLevel(1 - (clientY - r.top) / r.height))
+}
+
+zoomTrack.addEventListener('pointerdown', (e) => {
+  e.stopPropagation()
+  zoomTrack.setPointerCapture(e.pointerId)
+  zoomTrack.classList.add('dragging')
+  zoomFromTrack(e.clientY)
+})
+zoomTrack.addEventListener('pointermove', (e) => {
+  if (zoomTrack.hasPointerCapture(e.pointerId)) zoomFromTrack(e.clientY)
+})
+const endZoomDrag = (e: PointerEvent) => {
+  if (zoomTrack.hasPointerCapture(e.pointerId)) zoomTrack.releasePointerCapture(e.pointerId)
+  zoomTrack.classList.remove('dragging')
+}
+zoomTrack.addEventListener('pointerup', endZoomDrag)
+zoomTrack.addEventListener('pointercancel', endZoomDrag)
+
+function stepZoom(dir: 1 | -1) {
+  // 선택한 칸이 화면에 있으면 그 칸을 기준으로, 아니면 화면 중앙 기준
+  const target = selected
+    ? { x: view.x + (selected.x + 0.5) * view.scale, y: view.y + (selected.y + 0.5) * view.scale }
+    : null
+  const inside = target && target.x >= 0 && target.y >= 0 && target.x <= view.areaW && target.y <= view.areaH
+  view.zoomTo(view.scaleForLevel(view.level + dir * 0.12), inside ? target!.x : undefined, inside ? target!.y : undefined)
+}
+$<HTMLButtonElement>('zoom-in').addEventListener('click', () => stepZoom(1))
+$<HTMLButtonElement>('zoom-out').addEventListener('click', () => stepZoom(-1))
 
 // ───────────────────────── input: pan / pinch / tap ─────────────────────────
 const pointers = new Map<number, { x: number; y: number }>()
@@ -191,7 +239,7 @@ function tap(sx: number, sy: number) {
   if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return
   select(x, y)
   // 멀리서 탭하면 해당 위치로 확대해 정확히 고를 수 있게
-  if (view.scale < 6) view.centerOn(x, y, 14, innerWidth, innerHeight - sheet.offsetHeight / 2)
+  if (view.scale < 6) view.centerOn(x, y, 14)
 }
 
 // ───────────────────────── selection / info ─────────────────────────
@@ -488,7 +536,6 @@ function consumeAuthHash() {
     const messages: Record<string, string> = {
       access_denied: '로그인을 취소했어요',
       login_unavailable: '아직 로그인을 쓸 수 없어요',
-      account_inactive: '사용할 수 없는 계정이에요',
     }
     setTimeout(() => toast(messages[error] ?? '로그인에 실패했어요. 다시 시도해 주세요.'), 300)
   }
@@ -521,6 +568,7 @@ userChip.addEventListener('click', () => {
 })
 
 window.addEventListener('resize', () => {
+  screen.resize()
   layoutSheet()
   render()
 })

@@ -30,22 +30,29 @@ const RGBA32 = new Uint32Array(
   }),
 )
 
-/** 512×512 색상 인덱스 버퍼 + 캔버스 렌더링(변경 시 다음 프레임에 1회만 그림) */
+/**
+ * 512×512 색상 인덱스 버퍼.
+ * 실제 픽셀은 화면에 붙지 않은 512×512 오프스크린 캔버스에 두고,
+ * 화면 표시는 [Screen] 이 기기 해상도(devicePixelRatio)에 맞춰 직접 확대해 그린다.
+ * (CSS transform 으로 512px 캔버스를 키우면 모바일에서 레이어가 비트맵째 늘어나 흐려진다)
+ */
 export class Board {
   readonly pixels = new Uint8Array(SIZE * SIZE)
+  readonly source: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly image: ImageData
   private readonly rgba: Uint32Array
-  private dirty = false
-  private readonly canvas: HTMLCanvasElement
+  private dirty = true
+  onDirty: () => void = () => {}
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas
-    this.ctx = canvas.getContext('2d', { alpha: false })!
+  constructor() {
+    this.source = document.createElement('canvas')
+    this.source.width = SIZE
+    this.source.height = SIZE
+    this.ctx = this.source.getContext('2d', { alpha: false })!
     this.image = this.ctx.createImageData(SIZE, SIZE)
     this.rgba = new Uint32Array(this.image.data.buffer)
     this.rgba.fill(RGBA32[0])
-    this.markDirty()
   }
 
   load(snapshot: Uint8Array) {
@@ -79,62 +86,166 @@ export class Board {
     }
   }
 
-  private markDirty() {
-    if (this.dirty) return
-    this.dirty = true
-    requestAnimationFrame(() => {
-      this.dirty = false
-      this.ctx.putImageData(this.image, 0, 0)
-    })
+  /** 변경이 있었다면 오프스크린 캔버스를 갱신 (화면 그리기 직전에 호출) */
+  flush() {
+    if (!this.dirty) return
+    this.dirty = false
+    this.ctx.putImageData(this.image, 0, 0)
   }
 
-  get element() {
-    return this.canvas
+  private markDirty() {
+    this.dirty = true
+    this.onDirty()
   }
 }
 
-/** 화면 이동/확대 상태 */
+/** 화면 전체 크기의 캔버스에 보드를 기기 해상도로 선명하게 그린다 */
+export class Screen {
+  private readonly ctx: CanvasRenderingContext2D
+  private scheduled = false
+  private dpr = 1
+  private readonly canvas: HTMLCanvasElement
+  private readonly board: Board
+  private readonly view: View
+
+  constructor(canvas: HTMLCanvasElement, board: Board, view: View) {
+    this.canvas = canvas
+    this.board = board
+    this.view = view
+    this.ctx = canvas.getContext('2d', { alpha: false })!
+    this.resize()
+  }
+
+  resize() {
+    this.dpr = Math.min(window.devicePixelRatio || 1, 3)
+    this.canvas.width = Math.round(window.innerWidth * this.dpr)
+    this.canvas.height = Math.round(window.innerHeight * this.dpr)
+    this.request()
+  }
+
+  request() {
+    if (this.scheduled) return
+    this.scheduled = true
+    requestAnimationFrame(() => {
+      this.scheduled = false
+      this.draw()
+    })
+  }
+
+  private draw() {
+    this.board.flush()
+    const { ctx, dpr, view } = this
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.fillStyle = BACKDROP
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height)
+    // 픽셀 경계가 기기 픽셀에 맞도록 위치를 반올림
+    const s = view.scale * dpr
+    const ox = Math.round(view.x * dpr)
+    const oy = Math.round(view.y * dpr)
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'
+    ctx.fillRect(ox - 2 * dpr, oy - 2 * dpr, SIZE * s + 4 * dpr, SIZE * s + 4 * dpr)
+    ctx.imageSmoothingEnabled = false
+    ctx.setTransform(s, 0, 0, s, ox, oy)
+    ctx.drawImage(this.board.source, 0, 0)
+  }
+}
+
+const BACKDROP = '#15181e'
+
+/**
+ * 화면 이동/확대 상태.
+ * [area] 는 하단 시트를 뺀 실제로 보이는 영역 — 맞춤·이동 제한의 기준.
+ */
 export class View {
   x = 0
   y = 0
   scale = 1
-  readonly min = 0.5
+  min = 0.5
   readonly max = 48
+  areaW = 1
+  areaH = 1
   onChange: () => void = () => {}
 
-  fit(width: number, height: number) {
-    const s = Math.min(width / SIZE, height / SIZE) * 0.92
-    this.scale = Math.max(this.min, s)
-    this.x = (width - SIZE * this.scale) / 2
-    this.y = (height - SIZE * this.scale) / 2
+  /** 보이는 영역이 바뀌면(회전, 시트 높이 변화) 최소 배율과 위치 제한을 다시 계산 */
+  setArea(width: number, height: number) {
+    this.areaW = Math.max(1, width)
+    this.areaH = Math.max(1, height)
+    // 캔버스가 화면에 다 들어오는 크기보다 살짝 작게까지만 축소 가능
+    this.min = this.fitScale() * 0.85
+    this.scale = clamp(this.scale, this.min, this.max)
+    this.constrain()
     this.onChange()
   }
 
-  centerOn(px: number, py: number, scale: number, width: number, height: number) {
+  fitScale() {
+    return Math.min(this.areaW / SIZE, this.areaH / SIZE) * 0.94
+  }
+
+  fit() {
+    this.scale = clamp(this.fitScale(), this.min, this.max)
+    this.x = (this.areaW - SIZE * this.scale) / 2
+    this.y = (this.areaH - SIZE * this.scale) / 2
+    this.constrain()
+    this.onChange()
+  }
+
+  centerOn(px: number, py: number, scale: number) {
     this.scale = clamp(scale, this.min, this.max)
-    this.x = width / 2 - (px + 0.5) * this.scale
-    this.y = height / 2 - (py + 0.5) * this.scale
+    this.x = this.areaW / 2 - (px + 0.5) * this.scale
+    this.y = this.areaH / 2 - (py + 0.5) * this.scale
+    this.constrain()
     this.onChange()
   }
 
   pan(dx: number, dy: number) {
     this.x += dx
     this.y += dy
+    this.constrain()
     this.onChange()
   }
 
   zoomAt(factor: number, sx: number, sy: number) {
-    const next = clamp(this.scale * factor, this.min, this.max)
+    this.zoomTo(this.scale * factor, sx, sy)
+  }
+
+  zoomTo(scale: number, sx = this.areaW / 2, sy = this.areaH / 2) {
+    const next = clamp(scale, this.min, this.max)
     const k = next / this.scale
     this.x = sx - (sx - this.x) * k
     this.y = sy - (sy - this.y) * k
     this.scale = next
+    this.constrain()
     this.onChange()
+  }
+
+  /** 0(최소)~1(최대) 로그 스케일 위치 — 확대 바용 */
+  get level() {
+    return Math.log(this.scale / this.min) / Math.log(this.max / this.min)
+  }
+
+  scaleForLevel(t: number) {
+    return this.min * Math.pow(this.max / this.min, clamp(t, 0, 1))
+  }
+
+  /**
+   * 캔버스가 화면 밖으로 사라지지 않게 위치를 제한한다.
+   * - 캔버스가 화면보다 작으면: 그 축은 가운데 고정
+   * - 크면: 화면 중앙은 항상 캔버스 위에 있어야 함
+   */
+  private constrain() {
+    const size = SIZE * this.scale
+    this.x = constrainAxis(this.x, size, this.areaW)
+    this.y = constrainAxis(this.y, size, this.areaH)
   }
 
   toCanvas(sx: number, sy: number): [number, number] {
     return [Math.floor((sx - this.x) / this.scale), Math.floor((sy - this.y) / this.scale)]
   }
+}
+
+function constrainAxis(pos: number, size: number, area: number) {
+  if (size <= area) return (area - size) / 2
+  return clamp(pos, area / 2 - size, area / 2)
 }
 
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))

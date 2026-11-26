@@ -22,6 +22,15 @@
       <button id="user-chip" class="chip" type="button">게스트</button>
     </header>
 
+    <div id="zoombar" aria-label="확대/축소">
+      <button id="zoom-in" type="button" aria-label="확대">+</button>
+      <div id="zoom-track" role="slider" aria-label="확대 배율">
+        <div id="zoom-fill"></div>
+        <div id="zoom-thumb"></div>
+      </div>
+      <button id="zoom-out" type="button" aria-label="축소">−</button>
+    </div>
+
     <div id="conn" class="toast-top" hidden>연결 중…</div>
     <div id="toast" class="toast" hidden></div>
 

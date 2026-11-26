@@ -10,6 +10,8 @@ export interface Me {
   grade: number | null
   classNum: number | null
   number: number | null
+  /** 관리자: 픽셀 무제한 */
+  admin?: boolean
   canAiRetouch: boolean
   /** 서버에 실제 AI 가 연결돼 있는지 (없으면 리터치 비활성) */
   aiAvailable?: boolean
@@ -18,6 +20,7 @@ export interface Me {
   maxStock: number
   regenSeconds: number
   secondsUntilNextCharge: number
+  unlimited?: boolean
 }
 
 export interface StockInfo {
@@ -25,6 +28,8 @@ export interface StockInfo {
   maxStock: number
   regenSeconds: number
   secondsUntilNextCharge: number
+  /** 관리자: 스톡을 쓰지 않음. stock 은 한 번에 찍을 수 있는 최대 칸 수 */
+  unlimited?: boolean
 }
 
 export class ApiError extends Error {

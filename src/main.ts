@@ -47,7 +47,7 @@ let aiMode = false
 let editMode = false
 const editCells = new Map<number, { x: number; y: number }>() // key = y * SIZE + x, 고른 순서 유지
 let aiReadyAt = 0
-const stock = { n: 0, max: 0, regen: 60, nextAt: 0 }
+const stock = { n: 0, max: 0, regen: 60, nextAt: 0, unlimited: false }
 
 // ───────────────────────── helpers ─────────────────────────
 let toastTimer = 0
@@ -296,7 +296,13 @@ function paintTo(x: number, y: number) {
         if (!stroke.capped) {
           stroke.capped = true
           vibrate(30)
-          toast(stock.n > 0 ? `가진 픽셀 ${stock.n}개까지만 고를 수 있어요` : '픽셀이 없어요. 충전을 기다려 주세요!')
+          toast(
+            stock.unlimited
+              ? `한 번에 ${stock.n}칸까지 고를 수 있어요`
+              : stock.n > 0
+                ? `가진 픽셀 ${stock.n}개까지만 고를 수 있어요`
+                : '픽셀이 없어요. 충전을 기다려 주세요!',
+          )
         }
         break
       }
@@ -534,7 +540,8 @@ function applyStock(s: StockInfo) {
   stock.n = s.stock
   stock.max = s.maxStock
   stock.regen = s.regenSeconds
-  stock.nextAt = s.stock >= s.maxStock ? 0 : Date.now() + s.secondsUntilNextCharge * 1000
+  stock.unlimited = !!s.unlimited
+  stock.nextAt = s.stock >= s.maxStock || stock.unlimited ? 0 : Date.now() + s.secondsUntilNextCharge * 1000
   renderStock()
 }
 
@@ -548,6 +555,17 @@ function tickStock() {
 }
 
 function renderStock() {
+  if (stock.unlimited) {
+    // 관리자: 찍어도 줄지 않는다 (낙관적 차감 직후에도 가득 찬 것으로 보여 준다)
+    stock.n = stock.max
+    $('stock-n').textContent = '∞'
+    $('stock-max').textContent = ''
+    $('stock-fill').style.width = '100%'
+    $('stock-next').textContent = '관리자 · 픽셀 무제한'
+    updatePlaceButton()
+    renderAiCooldown()
+    return
+  }
   $('stock-n').textContent = String(stock.n)
   $('stock-max').textContent = `/${stock.max}`
   $('stock-fill').style.width = `${stock.max ? (stock.n / stock.max) * 100 : 0}%`
@@ -561,7 +579,7 @@ function updatePlaceButton() {
   if (aiMode) return
   placeBtn.classList.remove('waiting')
   if (editMode) {
-    $('coords').textContent = `편집 · ${editCells.size}/${Math.max(stock.n, 0)}칸`
+    $('coords').textContent = stock.unlimited ? `편집 · ${editCells.size}칸` : `편집 · ${editCells.size}/${Math.max(stock.n, 0)}칸`
     $('pixel-owner').textContent = editCells.size ? '고른 칸을 다시 끌면 지워져요' : '끌어서 칸 고르기'
   }
   if (editMode && me && editCells.size > 0) {
@@ -816,8 +834,9 @@ let memberStockHint = 30
 function renderUser() {
   if (!me) return
   const member = me.type === 'MEMBER'
-  userChip.textContent = member ? (me.name ?? '회원') : '게스트'
+  userChip.textContent = member ? `${me.name ?? '회원'}${me.admin ? ' · 관리자' : ''}` : '게스트'
   userChip.classList.toggle('member', member)
+  userChip.classList.toggle('admin', !!me.admin)
   loginCta.hidden = member || !me.loginAvailable
   aiToggle.classList.toggle('locked', !member)
   if (!member) {

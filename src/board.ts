@@ -138,6 +138,8 @@ export class Screen {
   private readonly canvas: HTMLCanvasElement
   private readonly board: Board
   private readonly view: View
+  /** 캔버스 위에 덧그리기(편집 모드 선택 칸). s = 칸 하나의 기기 픽셀 크기, (ox, oy) = 캔버스 원점 */
+  overlay: ((ctx: CanvasRenderingContext2D, s: number, ox: number, oy: number) => void) | null = null
 
   constructor(canvas: HTMLCanvasElement, board: Board, view: View) {
     this.canvas = canvas
@@ -178,6 +180,10 @@ export class Screen {
     ctx.imageSmoothingEnabled = false
     ctx.setTransform(s, 0, 0, s, ox, oy)
     ctx.drawImage(this.board.source, 0, 0)
+    if (this.overlay) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      this.overlay(ctx, s, ox, oy)
+    }
   }
 }
 

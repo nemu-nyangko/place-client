@@ -10,6 +10,7 @@ import {
   loginUrl,
   pixelInfo,
   placePixel,
+  placePixels,
   setToken,
   type Me,
   type StockInfo,
@@ -35,12 +36,16 @@ const aiPrompt = $<HTMLInputElement>('ai-prompt')
 const aiGo = $<HTMLButtonElement>('ai-go')
 const loginCta = $<HTMLDivElement>('login-cta')
 const userChip = $<HTMLButtonElement>('user-chip')
+const editToggle = $<HTMLButtonElement>('edit-toggle')
 
 // ───────────────────────── state ─────────────────────────
 let me: Me | null = null
 let selected: { x: number; y: number } | null = null
 let color = 3
 let aiMode = false
+/** 편집 모드: 여러 칸을 골라 한 번에 찍기. 고를 수 있는 칸 수 = 지금 가진 픽셀 수 */
+let editMode = false
+const editCells = new Map<number, { x: number; y: number }>() // key = y * SIZE + x, 고른 순서 유지
 let aiReadyAt = 0
 const stock = { n: 0, max: 0, regen: 60, nextAt: 0 }
 
@@ -92,7 +97,7 @@ function layoutSheet() {
 function render() {
   screen.request()
   renderZoomBar()
-  if (selected && !aiMode) {
+  if (selected && !aiMode && !editMode) {
     reticle.hidden = false
     const pad = view.scale < 4 ? 2 : 0
     reticle.style.transform = `translate(${view.x + selected.x * view.scale - pad}px, ${view.y + selected.y * view.scale - pad}px)`
@@ -185,16 +190,24 @@ $<HTMLButtonElement>('zoom-out').addEventListener('click', () => stepZoom(-1))
 const pointers = new Map<number, { x: number; y: number }>()
 let gesture = { moved: false, multi: false, startX: 0, startY: 0 }
 let pinchPrev: { d: number; mx: number; my: number } | null = null
+/** 편집 모드에서 한 손가락(마우스 왼쪽) 드래그 = 칸 칠하기. 두 손가락·오른쪽/가운데 버튼·Shift 드래그 = 이동 */
+let stroke: { erase: boolean; last: [number, number] | null; capped: boolean } | null = null
+let strokeAllowed = false
 
 viewport.addEventListener('pointerdown', (e) => {
   viewport.setPointerCapture(e.pointerId)
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-  if (pointers.size === 1) gesture = { moved: false, multi: false, startX: e.clientX, startY: e.clientY }
-  else {
+  if (pointers.size === 1) {
+    gesture = { moved: false, multi: false, startX: e.clientX, startY: e.clientY }
+    // 너무 작게 보일 때(칸 < 4px)는 칠하지 않고 이동만 — 잘못 고르는 걸 막는다
+    strokeAllowed = editMode && view.scale >= 4 && !e.shiftKey && (e.pointerType !== 'mouse' || e.button === 0)
+  } else {
     gesture.multi = true
+    stroke = null // 두 번째 손가락이 오면 칠하기를 멈추고 확대/이동
     pinchPrev = pinchState()
   }
 })
+viewport.addEventListener('contextmenu', (e) => e.preventDefault())
 
 function pinchState() {
   const [a, b] = [...pointers.values()]
@@ -207,8 +220,16 @@ viewport.addEventListener('pointermove', (e) => {
   const cur = { x: e.clientX, y: e.clientY }
   pointers.set(e.pointerId, cur)
   if (pointers.size === 1) {
-    if (!gesture.moved && Math.hypot(cur.x - gesture.startX, cur.y - gesture.startY) > 6) gesture.moved = true
-    if (gesture.moved) view.pan(cur.x - prev.x, cur.y - prev.y)
+    if (!gesture.moved && Math.hypot(cur.x - gesture.startX, cur.y - gesture.startY) > 6) {
+      gesture.moved = true
+      if (strokeAllowed && !gesture.multi) {
+        const [sx, sy] = view.toCanvas(gesture.startX, gesture.startY)
+        stroke = { erase: editCells.has(sy * SIZE + sx), last: null, capped: false }
+        paintTo(sx, sy)
+      }
+    }
+    if (stroke) paintTo(...view.toCanvas(cur.x, cur.y))
+    else if (gesture.moved && !gesture.multi) view.pan(cur.x - prev.x, cur.y - prev.y)
   } else if (pointers.size === 2 && pinchPrev) {
     const next = pinchState()
     if (pinchPrev.d > 0) view.zoomAt(next.d / pinchPrev.d, next.mx, next.my)
@@ -221,7 +242,11 @@ function endPointer(e: PointerEvent) {
   if (!pointers.has(e.pointerId)) return
   pointers.delete(e.pointerId)
   if (pointers.size === 1) pinchPrev = null
-  if (pointers.size === 0 && e.type === 'pointerup' && !gesture.moved && !gesture.multi) tap(e.clientX, e.clientY)
+  if (pointers.size === 0) {
+    const wasStroke = stroke !== null
+    stroke = null
+    if (e.type === 'pointerup' && !gesture.moved && !gesture.multi && !wasStroke) tap(e.clientX, e.clientY)
+  }
 }
 viewport.addEventListener('pointerup', endPointer)
 viewport.addEventListener('pointercancel', endPointer)
@@ -239,9 +264,88 @@ viewport.addEventListener(
 function tap(sx: number, sy: number) {
   const [x, y] = view.toCanvas(sx, sy)
   if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return
+  if (editMode) {
+    // 너무 작게 보이면 먼저 확대, 충분히 크면 칸 하나를 넣었다 뺐다
+    if (view.scale < 4) return view.centerOn(x, y, 14)
+    stroke = { erase: editCells.has(y * SIZE + x), last: null, capped: false }
+    paintTo(x, y)
+    stroke = null
+    return
+  }
   select(x, y)
   // 멀리서 탭하면 해당 위치로 확대해 정확히 고를 수 있게
   if (view.scale < 6) view.centerOn(x, y, 14)
+}
+
+// ───────────────────────── edit mode (여러 칸) ─────────────────────────
+/** 직전 칸에서 (x, y)까지 선을 따라 칸을 고르거나 지운다(빠르게 그어도 칸이 비지 않게) */
+function paintTo(x: number, y: number) {
+  if (!stroke) return
+  const [fx, fy] = stroke.last ?? [x, y]
+  const steps = Math.max(Math.abs(x - fx), Math.abs(y - fy), 1)
+  let changed = false
+  for (let i = stroke.last ? 1 : 0; i <= steps; i++) {
+    const cx = Math.round(fx + ((x - fx) * i) / steps)
+    const cy = Math.round(fy + ((y - fy) * i) / steps)
+    if (cx < 0 || cy < 0 || cx >= SIZE || cy >= SIZE) continue
+    const key = cy * SIZE + cx
+    if (stroke.erase) {
+      changed = editCells.delete(key) || changed
+    } else if (!editCells.has(key)) {
+      if (editCells.size >= Math.max(stock.n, 0)) {
+        if (!stroke.capped) {
+          stroke.capped = true
+          vibrate(30)
+          toast(stock.n > 0 ? `가진 픽셀 ${stock.n}개까지만 고를 수 있어요` : '픽셀이 없어요. 충전을 기다려 주세요!')
+        }
+        break
+      }
+      editCells.set(key, { x: cx, y: cy })
+      changed = true
+    }
+  }
+  stroke.last = [x, y]
+  if (changed) {
+    vibrate(2)
+    screen.request()
+    updatePlaceButton()
+  }
+}
+
+function setEditMode(on: boolean) {
+  editMode = on
+  editCells.clear()
+  editToggle.classList.toggle('on', on)
+  if (on && aiMode) aiToggle.click()
+  if (on) toast('끌어서 칸을 고르세요 · 두 손가락으로 이동/확대', 3000)
+  else {
+    $('coords').textContent = selected ? `(${selected.x}, ${selected.y})` : '탭해서 칸을 고르세요'
+    $('pixel-owner').textContent = ''
+  }
+  render()
+  updatePlaceButton()
+}
+editToggle.addEventListener('click', () => {
+  vibrate(5)
+  setEditMode(!editMode)
+})
+
+screen.overlay = (ctx, s, ox, oy) => {
+  if (!editMode || editCells.size === 0) return
+  const size = Math.max(Math.round(s), 1)
+  ctx.fillStyle = PALETTE[color].hex
+  for (const c of editCells.values()) ctx.fillRect(Math.round(ox + c.x * s), Math.round(oy + c.y * s), size, size)
+  if (s < 5) return
+  // 칸마다 검정/흰색 이중 테두리 — 어떤 배경에서도 고른 칸이 보이게
+  const lw = Math.max(1, Math.round(s / 14))
+  ctx.lineWidth = lw
+  for (const [style, inset] of [['rgba(0,0,0,0.75)', lw / 2], ['rgba(255,255,255,0.95)', lw * 1.5]] as const) {
+    ctx.strokeStyle = style
+    ctx.beginPath()
+    for (const c of editCells.values())
+      ctx.rect(Math.round(ox + c.x * s) + inset, Math.round(oy + c.y * s) + inset, size - inset * 2, size - inset * 2)
+    ctx.stroke()
+  }
 }
 
 // ───────────────────────── selection / info ─────────────────────────
@@ -315,6 +419,7 @@ function setColor(c: number) {
     }
   }
   renderPalette()
+  if (editMode) screen.request()
 }
 
 function setPickerOpen(open: boolean) {
@@ -452,6 +557,15 @@ function renderStock() {
 function updatePlaceButton() {
   if (aiMode) return
   placeBtn.classList.remove('waiting')
+  if (editMode) {
+    $('coords').textContent = `편집 · ${editCells.size}/${Math.max(stock.n, 0)}칸`
+    $('pixel-owner').textContent = editCells.size ? '고른 칸을 다시 끌면 지워져요' : '끌어서 칸 고르기'
+  }
+  if (editMode && me && editCells.size > 0) {
+    placeBtn.disabled = placing
+    placeBtn.textContent = `${editCells.size}칸 찍기`
+    return
+  }
   if (!me) {
     placeBtn.disabled = true
     placeBtn.textContent = '불러오는 중'
@@ -459,6 +573,9 @@ function updatePlaceButton() {
     placeBtn.disabled = true
     placeBtn.classList.add('waiting')
     placeBtn.textContent = fmtClock((stock.nextAt - Date.now()) / 1000)
+  } else if (editMode) {
+    placeBtn.disabled = true
+    placeBtn.textContent = '칸 고르기'
   } else if (!selected) {
     placeBtn.disabled = true
     placeBtn.textContent = '칸 선택'
@@ -470,7 +587,57 @@ function updatePlaceButton() {
 
 // ───────────────────────── place ─────────────────────────
 let placing = false
+
+async function handlePlaceError(e: unknown) {
+  if (e instanceof ApiError) {
+    if (e.status === 429 && typeof e.body.stock === 'number') {
+      applyStock(e.body as unknown as StockInfo)
+      toast('픽셀이 다 떨어졌어요. 충전을 기다려 주세요!')
+    } else if (e.status === 429) {
+      toast('이 네트워크에서 게스트 요청이 너무 많아요. 로그인하면 바로 찍을 수 있어요.')
+    } else if (e.status === 401) {
+      await boot(true)
+    } else toast(e.message)
+  } else toast('네트워크 오류 — 다시 시도해 주세요')
+  refreshMe()
+}
+
+/** 편집 모드: 고른 칸을 지금 색으로 한 번에 찍는다 */
+async function placeMany() {
+  const cells = [...editCells.values()].slice(0, Math.max(stock.n, 0))
+  if (!cells.length || placing) return
+  const chosen = color
+  const before = cells.map((c) => board.get(c.x, c.y))
+  placing = true
+  cells.forEach((c) => board.set(c.x, c.y, chosen)) // 낙관적 반영
+  stock.n -= cells.length
+  if (stock.nextAt === 0) stock.nextAt = Date.now() + stock.regen * 1000
+  editCells.clear()
+  screen.request()
+  renderStock()
+  vibrate(15)
+  const revertFrom = (from: number) => {
+    for (let i = from; i < cells.length; i++) if (board.get(cells[i].x, cells[i].y) === chosen) board.set(cells[i].x, cells[i].y, before[i])
+  }
+  try {
+    const res = await placePixels(cells, chosen)
+    applyStock(res)
+    if (res.placed < cells.length) {
+      revertFrom(res.placed)
+      toast(`픽셀이 모자라 ${res.placed}칸만 찍었어요`)
+    } else toast(`${res.placed}칸 찍었어요`, 1500)
+    if (me?.type === 'GUEST' && stock.n === 0) showLoginNudge()
+  } catch (e) {
+    revertFrom(0)
+    await handlePlaceError(e)
+  } finally {
+    placing = false
+    updatePlaceButton()
+  }
+}
+
 placeBtn.addEventListener('click', async () => {
+  if (editMode) return placeMany()
   if (!selected || placing || stock.n <= 0) return
   const { x, y } = selected
   const before = board.get(x, y)
@@ -487,17 +654,7 @@ placeBtn.addEventListener('click', async () => {
     if (me?.type === 'GUEST' && stock.n === 0) showLoginNudge()
   } catch (e) {
     if (board.get(x, y) === chosen) board.set(x, y, before)
-    if (e instanceof ApiError) {
-      if (e.status === 429 && typeof e.body.stock === 'number') {
-        applyStock(e.body as unknown as StockInfo)
-        toast('픽셀이 다 떨어졌어요. 충전을 기다려 주세요!')
-      } else if (e.status === 429) {
-        toast('이 네트워크에서 게스트 요청이 너무 많아요. 로그인하면 바로 찍을 수 있어요.')
-      } else if (e.status === 401) {
-        await boot(true)
-      } else toast(e.message)
-    } else toast('네트워크 오류 — 다시 시도해 주세요')
-    refreshMe()
+    await handlePlaceError(e)
   } finally {
     placing = false
   }
@@ -534,6 +691,7 @@ aiToggle.addEventListener('click', () => {
     toast('AI 리터치는 아직 준비 중이에요')
     return
   }
+  if (!aiMode && editMode) setEditMode(false)
   aiMode = !aiMode
   aiToggle.classList.toggle('on', aiMode)
   aiPanel.hidden = !aiMode

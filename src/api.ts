@@ -100,6 +100,13 @@ export const placePixel = (x: number, y: number, color: number) =>
     body: JSON.stringify({ x, y, color }),
   })
 
+/** 편집 모드: 같은 색으로 여러 칸을 한 번에. 스톡이 모자라면 앞에서부터 placed 칸만 찍힌다 */
+export const placePixels = (cells: { x: number; y: number }[], color: number) =>
+  request<StockInfo & { status: string; placed: number; requested: number }>('/api/canvas/pixels', {
+    method: 'POST',
+    body: JSON.stringify({ pixels: cells.map(({ x, y }) => ({ x, y })), color }),
+  })
+
 export const pixelInfo = (x: number, y: number) =>
   request<{ name: string | null; member: boolean | null; placedAt: number | null; color: number }>(
     `/api/canvas/pixel?x=${x}&y=${y}`,

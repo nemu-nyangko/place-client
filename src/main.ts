@@ -272,6 +272,7 @@ function zoomHint(touch: boolean) {
 }
 
 function tap(sx: number, sy: number, touch: boolean) {
+  if (mapView) return // 지도 보기에서는 칸을 고르지 않는다(탭하면 나가기 버튼만 보임)
   const [x, y] = view.toCanvas(sx, sy)
   if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return
   if (editMode) {
@@ -978,6 +979,7 @@ function setAccountOpen(open: boolean) {
   // 관리자 지정 등에 쓰는 DataGSM 계정 번호를 본인이 확인할 수 있게
   $('account-id').textContent = me.userId.replace(/^m:/, '')
   $('account-admin').hidden = !me.admin
+  $('account-mapview').hidden = !me.admin
 }
 $<HTMLButtonElement>('account-close').addEventListener('click', () => setAccountOpen(false))
 $<HTMLButtonElement>('account-logout').addEventListener('click', () => {
@@ -1098,6 +1100,88 @@ $<HTMLButtonElement>('account-admin').addEventListener('click', () => {
   loadAdmin()
 })
 $<HTMLButtonElement>('admin-refresh').addEventListener('click', loadAdmin)
+
+// ───────────────────────── 지도 보기 (관리자 시연용) ─────────────────────────
+// 아래 색칠 창·상단 바·버튼을 모두 숨기고 캔버스만 화면 가득 보여 준다. 실시간 반영은 그대로.
+// 확대/이동은 휠·드래그·두 손가락으로 되고, Esc 나 오른쪽 위 버튼으로 나간다.
+let mapView = false
+let mapIdleTimer = 0
+let wakeLock: { release(): Promise<void> } | null = null
+let enteredFullscreen = false
+
+function mapViewWake() {
+  if (!mapView) return
+  document.body.classList.remove('mapview-idle')
+  clearTimeout(mapIdleTimer)
+  mapIdleTimer = window.setTimeout(() => document.body.classList.add('mapview-idle'), 2500)
+}
+
+async function setMapView(on: boolean) {
+  if (on === mapView) return
+  if (on && !me?.admin) return
+  mapView = on
+  if (on) {
+    setAccountOpen(false)
+    adminEl.hidden = true
+    if (editMode) setEditMode(false)
+    if (aiMode) aiToggle.click()
+    setQrOpen(false)
+  }
+  document.body.classList.toggle('mapview', on)
+  layoutSheet() // 시트가 숨으면 높이 0 → 캔버스 영역이 화면 전체가 된다
+  if (on) {
+    view.fit()
+    mapViewWake()
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+        enteredFullscreen = true
+      }
+    } catch {
+      /* iOS 사파리 등 전체화면이 안 되는 곳은 화면 안에서만 가득 채운다 */
+    }
+    try {
+      // 시연 중 화면이 꺼지지 않게
+      wakeLock = (await (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen')) ?? null
+    } catch {
+      wakeLock = null
+    }
+  } else {
+    clearTimeout(mapIdleTimer)
+    document.body.classList.remove('mapview-idle')
+    wakeLock?.release().catch(() => {})
+    wakeLock = null
+    if (enteredFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    enteredFullscreen = false
+    view.fit()
+  }
+  render()
+}
+
+$<HTMLButtonElement>('account-mapview').addEventListener('click', () => setMapView(true))
+$<HTMLButtonElement>('mapview-exit').addEventListener('click', () => setMapView(false))
+window.addEventListener('keydown', (e) => {
+  if (mapView && e.key === 'Escape') setMapView(false)
+})
+// 브라우저 전체화면을 Esc 로 풀면(이때 keydown 은 안 온다) 지도 보기도 같이 끝낸다
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && enteredFullscreen && mapView) {
+    enteredFullscreen = false
+    setMapView(false)
+  }
+})
+for (const t of ['pointermove', 'pointerdown', 'wheel'] as const) window.addEventListener(t, mapViewWake, { passive: true })
+// 화면이 다시 보이면 꺼졌던 화면 꺼짐 방지를 다시 건다
+document.addEventListener('visibilitychange', async () => {
+  // 화면을 가리면 브라우저가 잠금을 자동으로 풀어 버리므로, 돌아오면 늘 새로 건다
+  if (mapView && document.visibilityState === 'visible') {
+    try {
+      wakeLock = (await (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen')) ?? null
+    } catch {
+      /* ignore */
+    }
+  }
+})
 $<HTMLButtonElement>('admin-close').addEventListener('click', () => (adminEl.hidden = true))
 adminSearch.addEventListener('input', renderAdminList)
 

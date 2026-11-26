@@ -188,7 +188,7 @@ button { font: inherit; cursor: pointer; }
   color: var(--text);
   font-weight: 700;
 }
-#account-admin {
+#account-admin, #account-mapview {
   margin-top: 4px;
   padding: 9px 0;
   border-radius: 10px;
@@ -197,7 +197,40 @@ button { font: inherit; cursor: pointer; }
   color: #ffd635;
   font-weight: 700;
 }
-#account-admin[hidden] { display: none; }
+#account-admin[hidden], #account-mapview[hidden] { display: none; }
+
+/* 지도 보기(관리자 시연용): 캔버스만 화면 가득 */
+#mapview-exit { display: none; }
+.mapview #topbar,
+.mapview #sheet,
+.mapview #zoombar,
+.mapview #qr-btn,
+.mapview #reticle,
+.mapview #region,
+.mapview #account,
+.mapview #admin,
+.mapview #conn,
+.mapview .toast { display: none !important; }
+.mapview #viewport { cursor: grab; background: #0c0e12; }
+.mapview #mapview-exit {
+  display: block;
+  position: fixed;
+  z-index: 40;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(17, 19, 24, 0.72);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  backdrop-filter: blur(6px);
+  transition: opacity 0.4s;
+}
+.mapview.mapview-idle #mapview-exit { opacity: 0; pointer-events: none; }
+.mapview.mapview-idle #viewport { cursor: none; }
+@media (pointer: coarse) { .mapview-key { display: none; } }
 
 /* 관리자 메뉴 */
 #admin {

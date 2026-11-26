@@ -184,7 +184,7 @@ button { font: inherit; cursor: pointer; }
   background: linear-gradient(135deg, rgba(54, 144, 234, 0.18), rgba(0, 204, 120, 0.14));
   border: 1px solid rgba(54, 144, 234, 0.35);
 }
-#login-cta[hidden], #ai-panel[hidden], #picker[hidden], #zoombar[hidden], .picking #login-cta, #conn[hidden], #toast[hidden] { display: none; }
+#palette[hidden], #login-cta[hidden], #ai-panel[hidden], #picker[hidden], #zoombar[hidden], .picking #login-cta, #conn[hidden], #toast[hidden] { display: none; }
 #login-cta > div { flex: 1; }
 #login-btn {
   flex: none;
@@ -314,7 +314,14 @@ button { font: inherit; cursor: pointer; }
   color: var(--text);
   font-weight: 800;
 }
-.ghost.on { background: #ffd635; color: #1b1e25; }
+.ghost[hidden] { display: none; }
+/* 모드가 켜져 있을 때 이 버튼은 '닫기' — 강조색 대신 닫기 버튼 모양 */
+.ghost.on {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.28);
+  white-space: nowrap;
+}
 
 /* Zoom bar */
 #zoombar {

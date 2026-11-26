@@ -316,6 +316,9 @@ function setEditMode(on: boolean) {
   editMode = on
   editCells.clear()
   editToggle.classList.toggle('on', on)
+  // 모드 중에는 버튼이 '나가기' 역할 — 글자로 분명히 보여 주고, 다른 모드 버튼은 숨긴다
+  editToggle.textContent = on ? '✕ 편집 끝' : '편집'
+  aiToggle.hidden = on
   if (on && aiMode) aiToggle.click()
   if (on) toast('끌어서 칸을 고르세요 · 두 손가락으로 이동/확대', 3000)
   else {
@@ -694,6 +697,8 @@ aiToggle.addEventListener('click', () => {
   if (!aiMode && editMode) setEditMode(false)
   aiMode = !aiMode
   aiToggle.classList.toggle('on', aiMode)
+  aiToggle.textContent = aiMode ? '✕ AI 닫기' : 'AI'
+  editToggle.hidden = aiMode
   aiPanel.hidden = !aiMode
   placeBtn.hidden = aiMode
   paletteEl.hidden = aiMode

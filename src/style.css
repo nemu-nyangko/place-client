@@ -184,7 +184,7 @@ button { font: inherit; cursor: pointer; }
   background: linear-gradient(135deg, rgba(54, 144, 234, 0.18), rgba(0, 204, 120, 0.14));
   border: 1px solid rgba(54, 144, 234, 0.35);
 }
-#login-cta[hidden], #ai-panel[hidden], #picker[hidden], #conn[hidden], #toast[hidden] { display: none; }
+#login-cta[hidden], #ai-panel[hidden], #picker[hidden], #zoombar[hidden], .picking #login-cta, #conn[hidden], #toast[hidden] { display: none; }
 #login-cta > div { flex: 1; }
 #login-btn {
   flex: none;
@@ -247,7 +247,9 @@ button { font: inherit; cursor: pointer; }
 #picker-grid {
   display: block;
   width: 100%;
-  height: 150px;
+  /* 작은 화면에서는 캔버스가 보이도록 낮춘다 */
+  height: clamp(90px, calc(100vh - 560px), 150px);
+  height: clamp(90px, calc(100dvh - 560px), 150px);
   border-radius: 8px;
   touch-action: none;
   cursor: crosshair;
@@ -318,7 +320,8 @@ button { font: inherit; cursor: pointer; }
 #zoombar {
   position: fixed;
   right: 10px;
-  top: calc(var(--area-h, 60vh) / 2);
+  /* 상단바(~60px) 아래 남은 캔버스 영역의 가운데 */
+  top: calc((var(--area-h, 60vh) + 60px) / 2);
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
@@ -348,8 +351,8 @@ button { font: inherit; cursor: pointer; }
 #zoom-track {
   position: relative;
   width: 36px;
-  height: min(180px, calc(var(--area-h, 60vh) - 200px));
-  min-height: 90px;
+  /* 영역이 좁으면(컬러피커를 펼친 상태 등) 막대를 줄이고, 아주 좁으면 +/− 버튼만 남긴다 */
+  height: clamp(0px, calc(var(--area-h, 60vh) - 240px), 180px);
   margin: 10px 0;
   cursor: ns-resize;
   touch-action: none;

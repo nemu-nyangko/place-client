@@ -84,6 +84,8 @@ function layoutSheet() {
   const sheetH = sheet.offsetHeight
   document.documentElement.style.setProperty('--sheet-h', `${sheetH}px`)
   document.documentElement.style.setProperty('--area-h', `${innerHeight - sheetH}px`)
+  // 남은 캔버스 영역이 너무 좁으면 확대 바를 숨긴다(핀치·휠은 그대로 된다)
+  $<HTMLDivElement>('zoombar').hidden = innerHeight - sheetH < 180
   view.setArea(innerWidth, innerHeight - sheetH)
 }
 
@@ -317,6 +319,7 @@ function setColor(c: number) {
 
 function setPickerOpen(open: boolean) {
   pickerEl.hidden = !open
+  sheet.classList.toggle('picking', open)
   pickerSwatch.setAttribute('aria-expanded', String(open))
   if (open) drawPicker()
   layoutSheet()

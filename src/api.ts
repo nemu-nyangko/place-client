@@ -16,6 +16,9 @@ export interface Me {
   /** 서버에 실제 AI 가 연결돼 있는지 (없으면 리터치 비활성) */
   aiAvailable?: boolean
   loginAvailable: boolean
+  /** 회원 등급 값 (게스트에게 보여 주는 로그인 안내용) */
+  memberMaxStock?: number
+  memberRegenSeconds?: number
   stock: number
   maxStock: number
   regenSeconds: number

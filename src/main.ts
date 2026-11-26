@@ -851,7 +851,9 @@ function renderUser() {
   loginCta.hidden = member || !me.loginAvailable
   aiToggle.classList.toggle('locked', !member)
   if (!member) {
+    if (me.memberMaxStock) memberStockHint = me.memberMaxStock
     $('cta-member-stock').textContent = String(memberStockHint)
+    if (me.memberRegenSeconds) $('cta-member-regen').textContent = String(me.memberRegenSeconds)
   }
   layoutSheet()
 }

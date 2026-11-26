@@ -887,15 +887,28 @@ async function boot(forceGuest = false) {
 }
 
 $<HTMLButtonElement>('login-btn').addEventListener('click', () => (location.href = loginUrl()))
+// 내 계정 창: 브라우저 기본 confirm 대신 사이트 안의 작은 카드
+const accountEl = $<HTMLDivElement>('account')
+function setAccountOpen(open: boolean) {
+  accountEl.hidden = !open
+  if (!open || !me) return
+  $('account-name').textContent = `${me.name ?? '회원'}${me.admin ? ' · 관리자' : ''}`
+  $('account-school').textContent = me.grade ? `${me.grade}학년 ${me.classNum ?? '?'}반 ${me.number ?? '?'}번` : ''
+  // 관리자 지정 등에 쓰는 DataGSM 계정 번호를 본인이 확인할 수 있게
+  $('account-id').textContent = me.userId.replace(/^m:/, '')
+}
+$<HTMLButtonElement>('account-close').addEventListener('click', () => setAccountOpen(false))
+$<HTMLButtonElement>('account-logout').addEventListener('click', () => {
+  setToken(null)
+  location.reload()
+})
+document.addEventListener('pointerdown', (e) => {
+  if (!accountEl.hidden && !accountEl.contains(e.target as Node) && e.target !== userChip) setAccountOpen(false)
+})
+
 userChip.addEventListener('click', () => {
   if (me?.type === 'MEMBER') {
-    // 관리자 지정 등에 쓰는 DataGSM 계정 번호를 본인이 확인할 수 있게 같이 보여 준다
-    const school = me.grade ? ` · ${me.grade}학년 ${me.classNum ?? '?'}반 ${me.number ?? '?'}번` : ''
-    const accountNo = me.userId.replace(/^m:/, '')
-    if (confirm(`${me.name ?? '회원'}${school}\n계정 번호: ${accountNo}\n\n로그아웃할까요?`)) {
-      setToken(null)
-      location.reload()
-    }
+    setAccountOpen(accountEl.hidden)
   } else if (me?.loginAvailable) {
     location.href = loginUrl()
   } else {

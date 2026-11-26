@@ -1120,16 +1120,26 @@ function layoutMapView() {
   const root = document.documentElement.style
   root.setProperty('--sheet-h', '0px')
   root.setProperty('--area-h', `${H}px`)
+  // 남는 공간을 [왼쪽 여백 | 캔버스 | 사이 | QR | 오른쪽 여백] 으로 고르게 나눠 한쪽으로 쏠려 보이지 않게
   if (side) {
     const w = Math.round(clamp(W * 0.24, 220, 420))
+    const canvas = Math.min(W - w, H) * view.fitPad
+    const m = Math.round(Math.max(12, (W - w - canvas) / 3))
     root.setProperty('--mq-w', `${w}px`)
-    root.setProperty('--mq-qr', `${Math.min(w - 40, H * 0.6)}px`)
-    view.setArea(W - w, H)
+    root.setProperty('--mq-m', `${m}px`)
+    // 세로가 낮은 화면(가로로 든 폰)은 제목·안내를 빼고 QR 을 카드 안에 들어가게 줄인다
+    const short = H < 560
+    document.body.classList.toggle('mapview-short', short)
+    root.setProperty('--mq-qr', `${Math.round(Math.min(w - 40, short ? H - 150 : H * 0.6))}px`)
+    view.setArea(W - w - m, H)
   } else {
     const h = Math.round(clamp(H * 0.22, 150, 300))
+    const canvas = Math.min(W, H - h) * view.fitPad
+    const m = Math.round(Math.max(12, (H - h - canvas) / 3))
     root.setProperty('--mq-h', `${h}px`)
+    root.setProperty('--mq-m', `${m}px`)
     root.setProperty('--mq-qr', `${h - 40}px`)
-    view.setArea(W, H - h)
+    view.setArea(W, H - h - m)
   }
 }
 
@@ -1152,7 +1162,7 @@ async function setMapView(on: boolean) {
     setQrOpen(false)
   }
   document.body.classList.toggle('mapview', on)
-  if (!on) document.body.classList.remove('mapview-side', 'mapview-bottom')
+  if (!on) document.body.classList.remove('mapview-side', 'mapview-bottom', 'mapview-short')
   view.fitPad = on ? 0.99 : 0.94 // 시연 때는 여백 없이 꽉
   layoutSheet()
   if (on) {

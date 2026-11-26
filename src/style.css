@@ -242,28 +242,34 @@ button { font: inherit; cursor: pointer; }
   justify-content: center;
   gap: 14px;
   padding: 20px;
+  box-sizing: border-box;
   background: #111318;
   color: #fff;
   text-align: center;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
 }
+/* 화면 가장자리에서 띄운 카드. 여백(--mq-m)은 캔버스와의 간격과 같게 JS 가 정한다 */
 .mapview-side #mapview-qr {
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: 50%;
+  right: var(--mq-m);
   width: var(--mq-w);
+  max-height: calc(100% - 24px);
+  transform: translateY(-50%);
   flex-direction: column;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
 }
 .mapview-bottom #mapview-qr {
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 50%;
+  bottom: max(var(--mq-m), calc(env(safe-area-inset-bottom, 0px) + 12px));
+  width: min(560px, calc(100% - 24px));
   height: var(--mq-h);
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  transform: translateX(-50%);
   text-align: left;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 .mapview-bottom .mq-title { display: none; }
+.mapview-side.mapview-short .mq-title,
+.mapview-side.mapview-short .mq-hint { display: none; }
 .mapview-bottom #mapview-qr .mq-text { text-align: left; align-items: flex-start; }
 .mq-title { font-size: calc(var(--mq-qr) * 0.12); letter-spacing: -0.02em; }
 #mapview-qr-code {

@@ -267,9 +267,9 @@ function select(x: number, y: number) {
 }
 
 // ───────────────────────── palette ─────────────────────────
-// 기본 16색 중 청록(9) 자리를 컬러피커 버튼으로 쓴다. 청록은 피커 안의 비슷한 색으로 대신 고를 수 있고,
-// 이미 캔버스에 찍힌 청록 픽셀은 그대로 보인다.
-const PICKER_SLOT = 9
+// 컬러피커 버튼은 맨 앞(흰색 왼쪽)에 두고, 기본 16색 중 청록(9)은 빼서 16칸을 맞춘다.
+// 청록은 피커 안의 비슷한 색으로 대신 고를 수 있고, 이미 캔버스에 찍힌 청록 픽셀은 그대로 보인다.
+const HIDDEN_BASE = 9
 const CUSTOM_KEY = 'gplace.custom'
 const paletteEl = $<HTMLDivElement>('palette')
 const pickerEl = $<HTMLDivElement>('picker')
@@ -375,7 +375,7 @@ function pickAt(e: PointerEvent) {
 }
 
 PALETTE.slice(0, BASE_COLORS).forEach((c, i) => {
-  if (i === PICKER_SLOT) {
+  if (i === 0) {
     pickerSwatch.type = 'button'
     pickerSwatch.className = 'swatch picker-swatch'
     pickerSwatch.title = '컬러피커'
@@ -393,8 +393,8 @@ PALETTE.slice(0, BASE_COLORS).forEach((c, i) => {
       }
     })
     paletteEl.appendChild(pickerSwatch)
-    return
   }
+  if (i === HIDDEN_BASE) return
   const b = document.createElement('button')
   b.type = 'button'
   b.className = 'swatch'

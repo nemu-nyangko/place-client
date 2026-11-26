@@ -1,6 +1,8 @@
 export const SIZE = 512
 
-export const PALETTE: { name: string; hex: string }[] = [
+/** 팔레트 버튼으로 보이는 기본 16색 (0~15) */
+export const BASE_COLORS = 16
+const BASE: { name: string; hex: string }[] = [
   { name: '흰색', hex: '#FFFFFF' },
   { name: '밝은 회색', hex: '#D4D7D9' },
   { name: '어두운 회색', hex: '#898D90' },
@@ -17,6 +19,35 @@ export const PALETTE: { name: string; hex: string }[] = [
   { name: '보라', hex: '#811E9F' },
   { name: '분홍', hex: '#FF99AA' },
   { name: '갈색', hex: '#6D482F' },
+]
+
+/** 컬러피커: 24색상 × 9톤(16~231) + 회색 24단계(232~255). 서버 Palette.kt 와 같은 공식 */
+export const PICKER_HUES = 24
+export const PICKER_TONES = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.22, 0.14]
+export const PICKER_GRAY_START = BASE_COLORS + PICKER_HUES * PICKER_TONES.length
+
+const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0')
+const toHex = (r: number, g: number, b: number) => `#${hex2(r)}${hex2(g)}${hex2(b)}`
+
+function hsl(h: number, s: number, l: number) {
+  const c = (1 - Math.abs(2 * l - 1)) * s
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+  const m = l - c / 2
+  const [r, g, b] =
+    h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]
+  return toHex(Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255))
+}
+
+/** 색상 인덱스(0~255) → 색. 픽셀은 1바이트 인덱스로 저장·전송된다 */
+export const PALETTE: { name: string; hex: string }[] = [
+  ...BASE,
+  ...PICKER_TONES.flatMap((l, t) =>
+    Array.from({ length: PICKER_HUES }, (_, h) => ({ name: `색상 ${h * 15}° · 톤 ${t + 1}`, hex: hsl(h * 15, 0.85, l) })),
+  ),
+  ...Array.from({ length: 24 }, (_, i) => {
+    const v = Math.round((255 * (24 - i)) / 25)
+    return { name: `회색 ${i + 1}`, hex: toHex(v, v, v) }
+  }),
 ]
 
 // ImageData 는 RGBA 바이트 순서 → little-endian Uint32 로는 ABGR
@@ -58,7 +89,7 @@ export class Board {
   load(snapshot: Uint8Array) {
     const n = Math.min(snapshot.length, this.pixels.length)
     for (let i = 0; i < n; i++) {
-      const c = snapshot[i] & 15
+      const c = snapshot[i]
       this.pixels[i] = c
       this.rgba[i] = RGBA32[c]
     }
@@ -68,7 +99,7 @@ export class Board {
   set(x: number, y: number, color: number) {
     const i = y * SIZE + x
     this.pixels[i] = color
-    this.rgba[i] = RGBA32[color & 15]
+    this.rgba[i] = RGBA32[color & 255]
     this.markDirty()
   }
 
@@ -82,7 +113,7 @@ export class Board {
       const x = view.getUint16(i)
       const y = view.getUint16(i + 2)
       const c = view.getUint8(i + 4)
-      if (x < SIZE && y < SIZE && c < 16) this.set(x, y, c)
+      if (x < SIZE && y < SIZE) this.set(x, y, c)
     }
   }
 

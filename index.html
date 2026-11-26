@@ -49,6 +49,15 @@
 
       <div id="palette" role="radiogroup" aria-label="색상"></div>
 
+      <div id="picker" hidden>
+        <div class="picker-head">
+          <span id="picker-preview"></span>
+          <span id="picker-label"></span>
+          <button id="picker-done" type="button">완료</button>
+        </div>
+        <canvas id="picker-grid" aria-label="컬러피커"></canvas>
+      </div>
+
       <div id="ai-panel" hidden>
         <div class="ai-row">
           <label>가로 <select id="ai-w"></select></label>

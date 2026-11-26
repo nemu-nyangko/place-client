@@ -14,7 +14,7 @@ import {
   type Me,
   type StockInfo,
 } from './api'
-import { Board, PALETTE, SIZE, Screen, View, clamp } from './board'
+import { BASE_COLORS, Board, PALETTE, PICKER_GRAY_START, PICKER_HUES, PICKER_TONES, SIZE, Screen, View, clamp } from './board'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -265,8 +265,133 @@ function select(x: number, y: number) {
 }
 
 // ───────────────────────── palette ─────────────────────────
+// 기본 16색 중 청록(9) 자리를 컬러피커 버튼으로 쓴다. 청록은 피커 안의 비슷한 색으로 대신 고를 수 있고,
+// 이미 캔버스에 찍힌 청록 픽셀은 그대로 보인다.
+const PICKER_SLOT = 9
+const CUSTOM_KEY = 'gplace.custom'
 const paletteEl = $<HTMLDivElement>('palette')
-PALETTE.forEach((c, i) => {
+const pickerEl = $<HTMLDivElement>('picker')
+const pickerCanvas = $<HTMLCanvasElement>('picker-grid')
+const pickerPreview = $<HTMLSpanElement>('picker-preview')
+const pickerLabel = $<HTMLSpanElement>('picker-label')
+const PICKER_COLS = PICKER_HUES
+const PICKER_ROWS = PICKER_TONES.length + 1 // 마지막 줄은 회색
+
+let customColor = (() => {
+  try {
+    const v = Number(localStorage.getItem(CUSTOM_KEY))
+    return v >= BASE_COLORS && v < PALETTE.length ? v : -1
+  } catch {
+    return -1
+  }
+})()
+
+const pickerSwatch = document.createElement('button')
+const swatches: HTMLButtonElement[] = []
+
+function cellIndex(col: number, row: number) {
+  return row < PICKER_TONES.length ? BASE_COLORS + row * PICKER_HUES + col : PICKER_GRAY_START + col
+}
+
+function renderPalette() {
+  swatches.forEach((b, i) => b.setAttribute('aria-checked', String(i === color)))
+  const custom = color >= BASE_COLORS
+  pickerSwatch.setAttribute('aria-checked', String(custom))
+  pickerSwatch.classList.toggle('has-color', customColor >= 0)
+  pickerSwatch.style.setProperty('--custom', customColor >= 0 ? PALETTE[customColor].hex : 'transparent')
+  if (!pickerEl.hidden) drawPicker()
+}
+
+function setColor(c: number) {
+  color = c
+  if (c >= BASE_COLORS) {
+    customColor = c
+    try {
+      localStorage.setItem(CUSTOM_KEY, String(c))
+    } catch {
+      /* ignore */
+    }
+  }
+  renderPalette()
+}
+
+function setPickerOpen(open: boolean) {
+  pickerEl.hidden = !open
+  pickerSwatch.setAttribute('aria-expanded', String(open))
+  if (open) drawPicker()
+  layoutSheet()
+  render()
+}
+
+function drawPicker() {
+  const dpr = devicePixelRatio || 1
+  const w = pickerCanvas.clientWidth
+  const h = pickerCanvas.clientHeight
+  if (!w || !h) return
+  pickerCanvas.width = Math.round(w * dpr)
+  pickerCanvas.height = Math.round(h * dpr)
+  const g = pickerCanvas.getContext('2d')!
+  g.setTransform(dpr, 0, 0, dpr, 0, 0)
+  const cw = w / PICKER_COLS
+  const gap = 4 // 회색 줄 앞 간격
+  const ch = (h - gap) / PICKER_ROWS
+  const rect = (col: number, row: number) => [col * cw, row * ch + (row >= PICKER_TONES.length ? gap : 0), cw, ch] as const
+  for (let row = 0; row < PICKER_ROWS; row++)
+    for (let col = 0; col < PICKER_COLS; col++) {
+      g.fillStyle = PALETTE[cellIndex(col, row)].hex
+      const [x, y, rw, rh] = rect(col, row)
+      g.fillRect(Math.floor(x), Math.floor(y), Math.ceil(rw), Math.ceil(rh))
+    }
+  if (color >= BASE_COLORS) {
+    const isGray = color >= PICKER_GRAY_START
+    const col = isGray ? color - PICKER_GRAY_START : (color - BASE_COLORS) % PICKER_HUES
+    const row = isGray ? PICKER_TONES.length : Math.floor((color - BASE_COLORS) / PICKER_HUES)
+    const [x, y, rw, rh] = rect(col, row)
+    g.lineWidth = 2
+    g.strokeStyle = '#000'
+    g.strokeRect(x - 1, y - 1, rw + 2, rh + 2)
+    g.strokeStyle = '#fff'
+    g.strokeRect(x - 3, y - 3, rw + 6, rh + 6)
+    pickerPreview.style.background = PALETTE[color].hex
+    pickerLabel.textContent = PALETTE[color].hex
+  } else {
+    pickerPreview.style.background = 'transparent'
+    pickerLabel.textContent = '색을 끌어서 골라요'
+  }
+}
+
+function pickAt(e: PointerEvent) {
+  const r = pickerCanvas.getBoundingClientRect()
+  const col = clamp(Math.floor(((e.clientX - r.left) / r.width) * PICKER_COLS), 0, PICKER_COLS - 1)
+  const row = clamp(Math.floor(((e.clientY - r.top) / r.height) * PICKER_ROWS), 0, PICKER_ROWS - 1)
+  const c = cellIndex(col, row)
+  if (c !== color) {
+    setColor(c)
+    vibrate(3)
+  }
+}
+
+PALETTE.slice(0, BASE_COLORS).forEach((c, i) => {
+  if (i === PICKER_SLOT) {
+    pickerSwatch.type = 'button'
+    pickerSwatch.className = 'swatch picker-swatch'
+    pickerSwatch.title = '컬러피커'
+    pickerSwatch.setAttribute('role', 'radio')
+    pickerSwatch.setAttribute('aria-label', '컬러피커로 다른 색 고르기')
+    pickerSwatch.addEventListener('click', () => {
+      vibrate(5)
+      if (pickerEl.hidden) {
+        if (customColor >= 0) setColor(customColor)
+        setPickerOpen(true)
+      } else if (color < BASE_COLORS && customColor >= 0) {
+        setColor(customColor)
+      } else {
+        setPickerOpen(false)
+      }
+    })
+    paletteEl.appendChild(pickerSwatch)
+    return
+  }
   const b = document.createElement('button')
   b.type = 'button'
   b.className = 'swatch'
@@ -274,14 +399,24 @@ PALETTE.forEach((c, i) => {
   b.title = c.name
   b.setAttribute('role', 'radio')
   b.setAttribute('aria-label', c.name)
-  b.setAttribute('aria-checked', String(i === color))
   b.addEventListener('click', () => {
-    color = i
-    paletteEl.querySelectorAll('.swatch').forEach((s, j) => s.setAttribute('aria-checked', String(j === i)))
+    setColor(i)
+    if (!pickerEl.hidden) setPickerOpen(false)
     vibrate(5)
   })
+  swatches[i] = b
   paletteEl.appendChild(b)
 })
+
+pickerCanvas.addEventListener('pointerdown', (e) => {
+  pickerCanvas.setPointerCapture(e.pointerId)
+  pickAt(e)
+})
+pickerCanvas.addEventListener('pointermove', (e) => {
+  if (pickerCanvas.hasPointerCapture(e.pointerId)) pickAt(e)
+})
+$<HTMLButtonElement>('picker-done').addEventListener('click', () => setPickerOpen(false))
+renderPalette()
 
 // ───────────────────────── stock ─────────────────────────
 function applyStock(s: StockInfo) {
@@ -397,6 +532,7 @@ aiToggle.addEventListener('click', () => {
   aiPanel.hidden = !aiMode
   placeBtn.hidden = aiMode
   paletteEl.hidden = aiMode
+  if (aiMode) pickerEl.hidden = true
   if (aiMode) {
     if (!selected) select(256, 256)
     toast('노란 영역을 AI가 다듬어요. 칸을 탭해서 위치를 옮기세요.')

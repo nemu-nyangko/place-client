@@ -889,7 +889,10 @@ async function boot(forceGuest = false) {
 $<HTMLButtonElement>('login-btn').addEventListener('click', () => (location.href = loginUrl()))
 userChip.addEventListener('click', () => {
   if (me?.type === 'MEMBER') {
-    if (confirm(`${me.name ?? '회원'}님, 로그아웃할까요?`)) {
+    // 관리자 지정 등에 쓰는 DataGSM 계정 번호를 본인이 확인할 수 있게 같이 보여 준다
+    const school = me.grade ? ` · ${me.grade}학년 ${me.classNum ?? '?'}반 ${me.number ?? '?'}번` : ''
+    const accountNo = me.userId.replace(/^m:/, '')
+    if (confirm(`${me.name ?? '회원'}${school}\n계정 번호: ${accountNo}\n\n로그아웃할까요?`)) {
       setToken(null)
       location.reload()
     }

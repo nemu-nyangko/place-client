@@ -617,3 +617,8 @@ button { font: inherit; cursor: pointer; }
 #qr-copy { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 /* QR 이 열려 있을 때 알림이 QR 을 가리지 않도록 위로 */
 .qr-open .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 16px); }
+
+/* 터치 기기: 확대/축소는 두 손가락으로만. 한 손으로 캔버스를 옮기다 확대 바를 건드려 배율이 바뀌지 않게 숨긴다 */
+@media (pointer: coarse) {
+  #zoombar { display: none; }
+}

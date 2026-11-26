@@ -232,7 +232,8 @@ viewport.addEventListener('pointermove', (e) => {
       }
     }
     if (stroke) paintTo(...view.toCanvas(cur.x, cur.y))
-    else if (gesture.moved && !gesture.multi) view.pan(cur.x - prev.x, cur.y - prev.y)
+    // 한 손가락 = 이동. 확대하다 한 손가락을 떼도 남은 손가락으로 계속 이동
+    else if (gesture.moved || gesture.multi) view.pan(cur.x - prev.x, cur.y - prev.y)
   } else if (pointers.size === 2 && pinchPrev) {
     const next = pinchState()
     if (pinchPrev.d > 0) view.zoomAt(next.d / pinchPrev.d, next.mx, next.my)
@@ -248,7 +249,7 @@ function endPointer(e: PointerEvent) {
   if (pointers.size === 0) {
     const wasStroke = stroke !== null
     stroke = null
-    if (e.type === 'pointerup' && !gesture.moved && !gesture.multi && !wasStroke) tap(e.clientX, e.clientY)
+    if (e.type === 'pointerup' && !gesture.moved && !gesture.multi && !wasStroke) tap(e.clientX, e.clientY, e.pointerType !== 'mouse')
   }
 }
 viewport.addEventListener('pointerup', endPointer)
@@ -264,20 +265,27 @@ viewport.addEventListener(
   { passive: false },
 )
 
-function tap(sx: number, sy: number) {
+// 확대/축소는 두 손가락(PC 는 휠·확대 바)으로만. 탭으로 화면이 갑자기 확대되지 않게 한다
+let zoomHintShown = false
+function zoomHint(touch: boolean) {
+  if (zoomHintShown) return
+  zoomHintShown = true
+  toast(touch ? '두 손가락으로 벌려서 확대할 수 있어요' : '마우스 휠로 확대할 수 있어요')
+}
+
+function tap(sx: number, sy: number, touch: boolean) {
   const [x, y] = view.toCanvas(sx, sy)
   if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return
   if (editMode) {
-    // 너무 작게 보이면 먼저 확대, 충분히 크면 칸 하나를 넣었다 뺐다
-    if (view.scale < 4) return view.centerOn(x, y, 14)
+    // 너무 작게 보이면 잘못 고르기 쉬워 칸을 넣지 않고 확대 방법만 알려 준다
+    if (view.scale < 4) return zoomHint(touch)
     stroke = { erase: editCells.has(y * SIZE + x), last: null, capped: false }
     paintTo(x, y)
     stroke = null
     return
   }
   select(x, y)
-  // 멀리서 탭하면 해당 위치로 확대해 정확히 고를 수 있게
-  if (view.scale < 6) view.centerOn(x, y, 14)
+  if (view.scale < 6) zoomHint(touch)
 }
 
 // ───────────────────────── edit mode (여러 칸) ─────────────────────────

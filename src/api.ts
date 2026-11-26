@@ -1,0 +1,118 @@
+export const API_BASE: string = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? 'http://localhost:8080'
+export const WS_URL = API_BASE.replace(/^http/, 'ws') + '/ws-canvas'
+
+const TOKEN_KEY = 'gplace.token'
+
+export interface Me {
+  userId: string
+  type: 'GUEST' | 'MEMBER'
+  name: string | null
+  grade: number | null
+  classNum: number | null
+  number: number | null
+  canAiRetouch: boolean
+  loginAvailable: boolean
+  stock: number
+  maxStock: number
+  regenSeconds: number
+  secondsUntilNextCharge: number
+}
+
+export interface StockInfo {
+  stock: number
+  maxStock: number
+  regenSeconds: number
+  secondsUntilNextCharge: number
+}
+
+export class ApiError extends Error {
+  status: number
+  body: Record<string, unknown>
+  constructor(status: number, body: Record<string, unknown>) {
+    super(String(body.error ?? `HTTP ${status}`))
+    this.status = status
+    this.body = body
+  }
+}
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+let memoryToken: string | null = null
+
+export function getToken(): string | null {
+  return storage()?.getItem(TOKEN_KEY) ?? memoryToken
+}
+
+export function setToken(token: string | null) {
+  memoryToken = token
+  try {
+    if (token) storage()?.setItem(TOKEN_KEY, token)
+    else storage()?.removeItem(TOKEN_KEY)
+  } catch {
+    /* private mode — memory only */
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (init.body) headers.set('Content-Type', 'application/json')
+  const res = await fetch(API_BASE + path, { ...init, headers })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(res.status, body)
+  return body as T
+}
+
+export async function ensureSession(): Promise<Me> {
+  if (getToken()) {
+    try {
+      return await request<Me>('/api/auth/me')
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 401) throw e
+      setToken(null)
+    }
+  }
+  const guest = await request<{ token: string }>('/api/auth/guest', { method: 'POST' })
+  setToken(guest.token)
+  return request<Me>('/api/auth/me')
+}
+
+export const fetchMe = () => request<Me>('/api/auth/me')
+
+export async function fetchCanvas(): Promise<Uint8Array> {
+  const res = await fetch(API_BASE + '/api/canvas', { cache: 'no-store' })
+  if (!res.ok) throw new Error('canvas ' + res.status)
+  return new Uint8Array(await res.arrayBuffer())
+}
+
+export const placePixel = (x: number, y: number, color: number) =>
+  request<StockInfo & { status: string }>('/api/canvas/pixel', {
+    method: 'POST',
+    body: JSON.stringify({ x, y, color }),
+  })
+
+export const pixelInfo = (x: number, y: number) =>
+  request<{ name: string | null; member: boolean | null; placedAt: number | null; color: number }>(
+    `/api/canvas/pixel?x=${x}&y=${y}`,
+  )
+
+export const aiRetouch = (x: number, y: number, width: number, height: number, prompt: string) =>
+  request<{ status: string; cooldownSeconds: number }>('/api/canvas/ai-retouch', {
+    method: 'POST',
+    body: JSON.stringify({ x, y, width, height, prompt }),
+  })
+
+export const aiCooldown = () =>
+  request<{ available: boolean; remainingSeconds: number }>('/api/canvas/ai-retouch/cooldown')
+
+export function loginUrl(): string {
+  const returnTo = window.location.origin + window.location.pathname + window.location.search
+  return `${API_BASE}/api/auth/datagsm/login?return_to=${encodeURIComponent(returnTo)}`
+}

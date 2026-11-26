@@ -1039,6 +1039,63 @@ window.addEventListener('resize', () => {
   render()
 })
 
+// ───────────────────────── QR 공유 ─────────────────────────
+// 옆 사람에게 바로 보여줄 수 있게 이 기기에서 직접 QR 을 만든다(외부 서비스 안 씀)
+const qrEl = $<HTMLDivElement>('qr')
+const shareUrl = location.origin + '/'
+
+async function qrSvg(text: string): Promise<string> {
+  // 첫 화면 로딩을 가볍게: QR 라이브러리는 버튼을 눌렀을 때만 받는다
+  const { default: qrcode } = await import('qrcode-generator')
+  const qr = qrcode(0, 'M')
+  qr.addData(text)
+  qr.make()
+  const n = qr.getModuleCount()
+  let d = ''
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg>`
+}
+
+function setQrOpen(open: boolean) {
+  qrEl.hidden = !open
+  document.body.classList.toggle('qr-open', open)
+}
+
+async function openQr() {
+  setAccountOpen(false)
+  adminEl.hidden = true
+  setQrOpen(true)
+  if (!$('qr-code').firstChild) {
+    try {
+      $('qr-code').innerHTML = await qrSvg(shareUrl)
+    } catch {
+      setQrOpen(false)
+      toast('QR 을 만들지 못했어요. 링크 복사를 이용해 주세요.')
+      return
+    }
+    $('qr-url').textContent = shareUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')
+  }
+  $('qr-share').hidden = typeof navigator.share !== 'function'
+}
+
+$<HTMLButtonElement>('qr-btn').addEventListener('click', openQr)
+$<HTMLButtonElement>('qr-close').addEventListener('click', () => setQrOpen(false))
+qrEl.addEventListener('click', (e) => {
+  if (e.target === qrEl) setQrOpen(false)
+})
+$<HTMLButtonElement>('qr-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(shareUrl)
+    toast('링크를 복사했어요')
+  } catch {
+    toast(shareUrl, 4000)
+  }
+})
+$<HTMLButtonElement>('qr-share').addEventListener('click', () => {
+  navigator.share({ title: 'g/place', text: '우리 학교 픽셀 캔버스에 같이 그려요!', url: shareUrl }).catch(() => {})
+})
+
 // ───────────────────────── start ─────────────────────────
 consumeAuthHash()
 layoutSheet()

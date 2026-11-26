@@ -54,6 +54,21 @@
       <p class="admin-hint">관리자는 픽셀이 무제한이고, 다른 사람을 관리자로 지정할 수 있어요.</p>
     </div>
 
+    <button id="qr-btn" type="button" aria-label="QR 코드 보기">QR 생성</button>
+    <div id="qr" hidden role="dialog" aria-label="QR 코드">
+      <div class="qr-card">
+        <b>같이 그려요!</b>
+        <p>카메라로 찍으면 바로 들어와요</p>
+        <div id="qr-code"></div>
+        <div id="qr-url"></div>
+        <div class="qr-actions">
+          <button id="qr-copy" type="button">링크 복사</button>
+          <button id="qr-share" type="button" hidden>공유</button>
+          <button id="qr-close" type="button">닫기</button>
+        </div>
+      </div>
+    </div>
+
     <div id="conn" class="toast-top" hidden>연결 중…</div>
     <div id="toast" class="toast" hidden></div>
 

@@ -530,6 +530,10 @@ aiToggle.addEventListener('click', () => {
     loginCta.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.03)' }, { transform: 'scale(1)' }], 300)
     return
   }
+  if (me.aiAvailable === false) {
+    toast('AI 리터치는 아직 준비 중이에요')
+    return
+  }
   aiMode = !aiMode
   aiToggle.classList.toggle('on', aiMode)
   aiPanel.hidden = !aiMode
@@ -565,6 +569,8 @@ aiGo.addEventListener('click', async () => {
     if (e instanceof ApiError && typeof e.body.remainingSeconds === 'number') {
       aiReadyAt = Date.now() + e.body.remainingSeconds * 1000
       toast(`쿨타임 중이에요 (${fmtClock(e.body.remainingSeconds)})`)
+    } else if (e instanceof ApiError && e.body.aiUnavailable) {
+      toast('AI 리터치는 아직 준비 중이에요')
     } else toast(e instanceof Error ? e.message : 'AI 리터치 실패')
   } finally {
     aiGo.textContent = '리터치'

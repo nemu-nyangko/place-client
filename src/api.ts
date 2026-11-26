@@ -11,6 +11,8 @@ export interface Me {
   classNum: number | null
   number: number | null
   canAiRetouch: boolean
+  /** 서버에 실제 AI 가 연결돼 있는지 (없으면 리터치 비활성) */
+  aiAvailable?: boolean
   loginAvailable: boolean
   stock: number
   maxStock: number

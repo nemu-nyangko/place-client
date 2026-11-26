@@ -206,7 +206,7 @@ viewport.addEventListener('pointerdown', (e) => {
     strokeAllowed = editMode && view.scale >= 4 && !e.shiftKey && (e.pointerType !== 'mouse' || e.button === 0)
   } else {
     gesture.multi = true
-    stroke = null // 두 번째 손가락이 오면 칠하기를 멈추고 확대/이동
+    endStroke() // 두 번째 손가락이 오면 칠하기를 멈추고 확대/이동
     pinchPrev = pinchState()
   }
 })
@@ -226,9 +226,7 @@ viewport.addEventListener('pointermove', (e) => {
     if (!gesture.moved && Math.hypot(cur.x - gesture.startX, cur.y - gesture.startY) > 6) {
       gesture.moved = true
       if (strokeAllowed && !gesture.multi) {
-        const [sx, sy] = view.toCanvas(gesture.startX, gesture.startY)
-        stroke = { erase: editCells.has(sy * SIZE + sx), last: null, capped: false }
-        paintTo(sx, sy)
+        beginStroke(...view.toCanvas(gesture.startX, gesture.startY))
       }
     }
     if (stroke) paintTo(...view.toCanvas(cur.x, cur.y))
@@ -248,7 +246,7 @@ function endPointer(e: PointerEvent) {
   if (pointers.size === 1) pinchPrev = null
   if (pointers.size === 0) {
     const wasStroke = stroke !== null
-    stroke = null
+    endStroke()
     if (e.type === 'pointerup' && !gesture.moved && !gesture.multi && !wasStroke) tap(e.clientX, e.clientY, e.pointerType !== 'mouse')
   }
 }
@@ -279,9 +277,8 @@ function tap(sx: number, sy: number, touch: boolean) {
   if (editMode) {
     // 너무 작게 보이면 잘못 고르기 쉬워 칸을 넣지 않고 확대 방법만 알려 준다
     if (view.scale < 4) return zoomHint(touch)
-    stroke = { erase: editCells.has(y * SIZE + x), last: null, capped: false }
-    paintTo(x, y)
-    stroke = null
+    beginStroke(x, y)
+    endStroke()
     return
   }
   select(x, y)
@@ -289,6 +286,69 @@ function tap(sx: number, sy: number, touch: boolean) {
 }
 
 // ───────────────────────── edit mode (여러 칸) ─────────────────────────
+/** 되돌리기 기록: 한 번 긋기(또는 탭) = 한 단계. 각 항목은 그 전의 고른 칸 전체 */
+type CellSet = Map<number, { x: number; y: number }>
+const undoStack: CellSet[] = []
+const redoStack: CellSet[] = []
+const HISTORY_MAX = 100
+let strokeBefore: CellSet | null = null
+
+function beginStroke(x: number, y: number) {
+  strokeBefore = new Map(editCells)
+  stroke = { erase: editCells.has(y * SIZE + x), last: null, capped: false }
+  paintTo(x, y)
+}
+
+function sameCells(a: CellSet, b: CellSet) {
+  if (a.size !== b.size) return false
+  for (const k of a.keys()) if (!b.has(k)) return false
+  return true
+}
+
+function endStroke() {
+  if (!stroke) return
+  stroke = null
+  if (strokeBefore && !sameCells(strokeBefore, editCells)) {
+    undoStack.push(strokeBefore)
+    if (undoStack.length > HISTORY_MAX) undoStack.shift()
+    redoStack.length = 0
+  }
+  strokeBefore = null
+}
+
+function clearHistory() {
+  undoStack.length = 0
+  redoStack.length = 0
+}
+
+function restoreCells(from: CellSet[], to: CellSet[], label: string, empty: string) {
+  const prev = from.pop()
+  if (!prev) return toast(empty, 1200)
+  to.push(new Map(editCells))
+  editCells.clear()
+  for (const [k, c] of prev) editCells.set(k, c)
+  vibrate(5)
+  toast(`${label} · ${editCells.size}칸`, 900)
+  screen.request()
+  updatePlaceButton()
+}
+const undoEdit = () => restoreCells(undoStack, redoStack, '되돌림', '되돌릴 게 없어요')
+const redoEdit = () => restoreCells(redoStack, undoStack, '다시 실행', '다시 실행할 게 없어요')
+
+// PC: Ctrl+Z(⌘Z) 되돌리기, Ctrl+Shift+Z / Ctrl+Y 다시 실행. 한글 자판이어도 되게 e.code 로 본다
+window.addEventListener('keydown', (e) => {
+  if (!editMode || !(e.ctrlKey || e.metaKey) || e.altKey) return
+  const t = e.target as HTMLElement | null
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+  const redo = (e.code === 'KeyZ' && e.shiftKey) || (e.code === 'KeyY' && !e.shiftKey)
+  const undo = e.code === 'KeyZ' && !e.shiftKey
+  if (!undo && !redo) return
+  e.preventDefault()
+  if (stroke || placing) return // 긋는 중·찍는 중에는 무시
+  if (redo) redoEdit()
+  else undoEdit()
+})
+
 /** 직전 칸에서 (x, y)까지 선을 따라 칸을 고르거나 지운다(빠르게 그어도 칸이 비지 않게) */
 function paintTo(x: number, y: number) {
   if (!stroke) return
@@ -332,12 +392,19 @@ function paintTo(x: number, y: number) {
 function setEditMode(on: boolean) {
   editMode = on
   editCells.clear()
+  clearHistory()
   editToggle.classList.toggle('on', on)
   // 모드 중에는 버튼이 '나가기' 역할 — 글자로 분명히 보여 주고, 다른 모드 버튼은 숨긴다
   editToggle.textContent = on ? '✕ 편집 끝' : '편집'
   aiToggle.hidden = on
   if (on && aiMode) aiToggle.click()
-  if (on) toast('끌어서 칸을 고르세요 · 두 손가락으로 이동/확대', 3000)
+  if (on)
+    toast(
+      matchMedia('(pointer: fine)').matches
+        ? `끌어서 칸을 고르세요 · ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z'} 되돌리기`
+        : '끌어서 칸을 고르세요 · 두 손가락으로 이동/확대',
+      3000,
+    )
   else {
     $('coords').textContent = selected ? `(${selected.x}, ${selected.y})` : '탭해서 칸을 고르세요'
     $('pixel-owner').textContent = ''
@@ -645,6 +712,7 @@ async function placeMany() {
   stock.n -= cells.length
   if (stock.nextAt === 0) stock.nextAt = Date.now() + stock.regen * 1000
   editCells.clear()
+  clearHistory()
   screen.request()
   renderStock()
   vibrate(15)

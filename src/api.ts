@@ -106,7 +106,7 @@ export const pixelInfo = (x: number, y: number) =>
   )
 
 export const aiRetouch = (x: number, y: number, width: number, height: number, prompt: string) =>
-  request<{ status: string; cooldownSeconds: number }>('/api/canvas/ai-retouch', {
+  request<{ status: string; cooldownSeconds: number; changed: number; message: string }>('/api/canvas/ai-retouch', {
     method: 'POST',
     body: JSON.stringify({ x, y, width, height, prompt }),
   })

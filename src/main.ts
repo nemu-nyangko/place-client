@@ -564,11 +564,17 @@ aiGo.addEventListener('click', async () => {
   try {
     const res = await aiRetouch(r.x, r.y, r.w, r.h, aiPrompt.value.trim())
     aiReadyAt = Date.now() + res.cooldownSeconds * 1000
-    toast('AI 리터치 완료!')
+    if (res.changed > 0) toast(`${res.message || 'AI 리터치 완료!'} (${res.changed}칸)`, 4000)
+    else toast(`${res.message || '바꿀 곳을 찾지 못했어요'} · 쿨타임은 쓰지 않았어요`, 4000)
   } catch (e) {
     if (e instanceof ApiError && typeof e.body.remainingSeconds === 'number') {
       aiReadyAt = Date.now() + e.body.remainingSeconds * 1000
       toast(`쿨타임 중이에요 (${fmtClock(e.body.remainingSeconds)})`)
+    } else if (e instanceof ApiError && e.body.refused) {
+      if (typeof e.body.cooldownSeconds === 'number') aiReadyAt = Date.now() + e.body.cooldownSeconds * 1000
+      toast(String(e.body.message || '이 요청은 그릴 수 없어요'), 4000)
+    } else if (e instanceof ApiError && e.body.aiFailed) {
+      toast('AI가 응답하지 않았어요. 잠시 후 다시 해 주세요 (쿨타임은 쓰지 않았어요)', 4000)
     } else if (e instanceof ApiError && e.body.aiUnavailable) {
       toast('AI 리터치는 아직 준비 중이에요')
     } else toast(e instanceof Error ? e.message : 'AI 리터치 실패')

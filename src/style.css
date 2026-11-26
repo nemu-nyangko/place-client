@@ -232,6 +232,57 @@ button { font: inherit; cursor: pointer; }
 .mapview.mapview-idle #viewport { cursor: none; }
 @media (pointer: coarse) { .mapview-key { display: none; } }
 
+/* 지도 보기의 참여 QR: 가로 화면은 오른쪽 세로 띠, 세로 화면은 아래 가로 띠. 캔버스와 겹치지 않는다 */
+#mapview-qr { display: none; }
+.mapview #mapview-qr:not([hidden]) {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px;
+  background: #111318;
+  color: #fff;
+  text-align: center;
+}
+.mapview-side #mapview-qr {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--mq-w);
+  flex-direction: column;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mapview-bottom #mapview-qr {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--mq-h);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  text-align: left;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mapview-bottom .mq-title { display: none; }
+.mapview-bottom #mapview-qr .mq-text { text-align: left; align-items: flex-start; }
+.mq-title { font-size: calc(var(--mq-qr) * 0.12); letter-spacing: -0.02em; }
+#mapview-qr-code {
+  width: var(--mq-qr);
+  height: var(--mq-qr);
+  flex: none;
+  padding: calc(var(--mq-qr) * 0.06);
+  background: #fff;
+  border-radius: 14px;
+  box-sizing: border-box;
+}
+#mapview-qr-code svg { display: block; width: 100%; height: 100%; }
+.mq-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mq-hint { font-size: 15px; color: rgba(255, 255, 255, 0.7); word-break: keep-all; }
+.mq-url { font-size: 17px; font-weight: 700; word-break: break-all; }
+.mq-online { display: flex; align-items: center; justify-content: inherit; gap: 6px; font-size: 15px; color: rgba(255, 255, 255, 0.8); }
+.mapview-side .mq-online { justify-content: center; }
+.mq-online .dot { width: 8px; height: 8px; border-radius: 50%; background: #00cc78; flex: none; }
+
 /* 관리자 메뉴 */
 #admin {
   position: fixed;

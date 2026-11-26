@@ -48,6 +48,7 @@ let color = 3
 let aiMode = false
 /** 편집 모드: 여러 칸을 골라 한 번에 찍기. 고를 수 있는 칸 수 = 지금 가진 픽셀 수 */
 let editMode = false
+let mapView = false // 관리자 지도 보기(시연용) 중인지
 const editCells = new Map<number, { x: number; y: number }>() // key = y * SIZE + x, 고른 순서 유지
 let aiReadyAt = 0
 const stock = { n: 0, max: 0, regen: 60, nextAt: 0, unlimited: false }
@@ -89,6 +90,7 @@ function vibrate(ms: number) {
 
 // ───────────────────────── view / overlay ─────────────────────────
 function layoutSheet() {
+  if (mapView) return layoutMapView()
   const sheetH = sheet.offsetHeight
   document.documentElement.style.setProperty('--sheet-h', `${sheetH}px`)
   document.documentElement.style.setProperty('--area-h', `${innerHeight - sheetH}px`)
@@ -880,7 +882,7 @@ function connect() {
     if (typeof e.data === 'string') {
       try {
         const msg = JSON.parse(e.data)
-        if (msg.type === 'ONLINE') $('online-count').textContent = String(msg.count)
+        if (msg.type === 'ONLINE') $('online-count').textContent = $('mapview-online').textContent = String(msg.count)
       } catch {
         /* ignore */
       }
@@ -1104,10 +1106,32 @@ $<HTMLButtonElement>('admin-refresh').addEventListener('click', loadAdmin)
 // ───────────────────────── 지도 보기 (관리자 시연용) ─────────────────────────
 // 아래 색칠 창·상단 바·버튼을 모두 숨기고 캔버스만 화면 가득 보여 준다. 실시간 반영은 그대로.
 // 확대/이동은 휠·드래그·두 손가락으로 되고, Esc 나 오른쪽 위 버튼으로 나간다.
-let mapView = false
 let mapIdleTimer = 0
 let wakeLock: { release(): Promise<void> } | null = null
 let enteredFullscreen = false
+
+/** 지도 보기 배치: 가로 화면은 오른쪽에, 세로 화면은 아래에 QR 띠를 두고 나머지를 캔버스가 꽉 채운다 */
+function layoutMapView() {
+  const W = innerWidth
+  const H = innerHeight
+  const side = W >= H
+  document.body.classList.toggle('mapview-side', side)
+  document.body.classList.toggle('mapview-bottom', !side)
+  const root = document.documentElement.style
+  root.setProperty('--sheet-h', '0px')
+  root.setProperty('--area-h', `${H}px`)
+  if (side) {
+    const w = Math.round(clamp(W * 0.24, 220, 420))
+    root.setProperty('--mq-w', `${w}px`)
+    root.setProperty('--mq-qr', `${Math.min(w - 40, H * 0.6)}px`)
+    view.setArea(W - w, H)
+  } else {
+    const h = Math.round(clamp(H * 0.22, 150, 300))
+    root.setProperty('--mq-h', `${h}px`)
+    root.setProperty('--mq-qr', `${h - 40}px`)
+    view.setArea(W, H - h)
+  }
+}
 
 function mapViewWake() {
   if (!mapView) return
@@ -1128,9 +1152,18 @@ async function setMapView(on: boolean) {
     setQrOpen(false)
   }
   document.body.classList.toggle('mapview', on)
-  layoutSheet() // 시트가 숨으면 높이 0 → 캔버스 영역이 화면 전체가 된다
+  if (!on) document.body.classList.remove('mapview-side', 'mapview-bottom')
+  view.fitPad = on ? 0.99 : 0.94 // 시연 때는 여백 없이 꽉
+  layoutSheet()
   if (on) {
     view.fit()
+    $('mapview-online').textContent = $('online-count').textContent
+    if (!$('mapview-qr-code').firstChild) {
+      $('mapview-qr-url').textContent = shareUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')
+      qrSvg(shareUrl)
+        .then((svg) => ($('mapview-qr-code').innerHTML = svg))
+        .catch(() => ($('mapview-qr').hidden = true))
+    }
     mapViewWake()
     try {
       if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -1198,6 +1231,7 @@ userChip.addEventListener('click', () => {
 window.addEventListener('resize', () => {
   screen.resize()
   layoutSheet()
+  if (mapView) view.fit() // 시연 중 화면을 돌리거나 전체화면이 되면 다시 꽉 맞춘다
   render()
 })
 

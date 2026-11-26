@@ -201,6 +201,8 @@ export class View {
   readonly max = 48
   areaW = 1
   areaH = 1
+  /** 화면 맞춤 때 남기는 여백 비율(1 = 꽉 채움) */
+  fitPad = 0.94
   onChange: () => void = () => {}
 
   /** 보이는 영역이 바뀌면(회전, 시트 높이 변화) 최소 배율과 위치 제한을 다시 계산 */
@@ -215,7 +217,7 @@ export class View {
   }
 
   fitScale() {
-    return Math.min(this.areaW / SIZE, this.areaH / SIZE) * 0.94
+    return Math.min(this.areaW / SIZE, this.areaH / SIZE) * this.fitPad
   }
 
   fit() {

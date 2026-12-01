@@ -712,3 +712,281 @@ button { font: inherit; cursor: pointer; }
 @media (pointer: coarse) {
   #zoombar { display: none; }
 }
+
+/* ───────── 소개 · 체험 ───────── */
+#tour-btn {
+  position: fixed;
+  left: 10px;
+  bottom: calc(var(--sheet-h, 300px) + 10px);
+  z-index: 5;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 69, 0, 0.45);
+  background: rgba(27, 30, 37, 0.85);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.mapview #tour-btn, .mapview #tour-done, .mapview #tour-mark { display: none !important; }
+
+#tour {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 48px) 16px calc(env(safe-area-inset-bottom, 0px) + 20px);
+  background: radial-gradient(120% 80% at 50% 0%, #1d2230 0%, #0d0f14 70%);
+  overflow-y: auto;
+  animation: tour-in 0.25s ease-out;
+}
+#tour[hidden] { display: none; }
+@keyframes tour-in { from { opacity: 0; } to { opacity: 1; } }
+.tour-x {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  right: 12px;
+  z-index: 2;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+}
+.tour-stage {
+  width: min(100%, 460px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin: auto 0;
+  text-align: center;
+}
+.tour-stage[hidden] { display: none; }
+.tour-stage[data-stage="intro"] { width: 100%; height: 100%; margin: 0; position: relative; }
+.tour-logo { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; }
+.tour-logo .logo { width: 22px; height: 22px; }
+.tour-stage h2 { margin: 0; font-size: 30px; letter-spacing: -0.02em; }
+.tour-steps { list-style: none; margin: 4px 0 8px; padding: 0; width: 100%; display: grid; gap: 8px; counter-reset: s; }
+.tour-steps li {
+  counter-increment: s;
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.tour-steps li::before {
+  content: counter(s);
+  grid-row: span 2;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 800;
+}
+.tour-steps li span { color: var(--muted); font-size: 13px; }
+.tour-primary {
+  min-width: 180px;
+  padding: 14px 22px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 800;
+}
+.tour-primary:disabled { opacity: 0.35; }
+.tour-ghost {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+/* ① 소개 애니메이션 */
+#tour-anim { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tour-cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 72%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 20px;
+  opacity: 0;
+  transform: translateY(8px);
+}
+.tour-cap.show { animation: cap-in 0.45s ease-out forwards; }
+@keyframes cap-in { to { opacity: 1; transform: none; } }
+.tour-cap b { font-size: clamp(22px, 5vw, 36px); letter-spacing: -0.02em; }
+.tour-cap span { color: var(--muted); font-size: clamp(14px, 2.6vw, 18px); word-break: keep-all; }
+.tour-progress { position: absolute; left: 20%; right: 20%; bottom: 28px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+#tour-progress-fill { width: 0; height: 100%; background: var(--accent); }
+#tour-skip { position: absolute; left: 0; top: calc(env(safe-area-inset-top, 0px) - 38px); }
+
+/* ② 그리기 */
+.tour-head { display: flex; align-items: center; gap: 10px; font-size: 20px; }
+.tour-step { padding: 3px 9px; border-radius: 999px; background: rgba(255, 69, 0, 0.15); color: #ff8a5c; font-size: 13px; font-weight: 800; }
+.tour-sub { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; word-break: keep-all; }
+.tour-grid {
+  width: min(86vw, 46vh, 380px);
+  aspect-ratio: 1;
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  touch-action: none;
+  cursor: crosshair;
+}
+.tour-palette { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; width: min(86vw, 380px); }
+.tour-swatch { aspect-ratio: 1; border-radius: 8px; border: 2px solid rgba(255, 255, 255, 0.12); padding: 0; }
+.tour-swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.tour-tools { display: flex; gap: 8px; }
+.tour-tools button {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.tour-tools button.on { background: var(--text); color: var(--bg); }
+.tour-tools button:disabled { opacity: 0.4; }
+.tour-actions { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex-wrap: wrap; }
+.tour-count { color: var(--muted); font-size: 13px; }
+
+/* AI 로 다듬기 */
+.tour-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: min(88vw, 420px); }
+.tour-pick {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 700;
+}
+.tour-pick canvas { width: 100%; aspect-ratio: 1; border-radius: 6px; background: #fff; }
+.tour-pick.on { border-color: var(--accent); color: var(--text); }
+.tour-pick.empty canvas { background: repeating-linear-gradient(45deg, #2a2f3a 0 8px, #232732 8px 16px); }
+.tour-pick.empty::after {
+  content: "AI를 눌러 보세요";
+  position: absolute;
+  inset: 8px 8px 30px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.tour-pick.loading::after {
+  content: "";
+  position: absolute;
+  inset: 8px 8px 30px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, transparent 0%, rgba(122, 162, 255, 0.55) 48%, #7aa2ff 50%, transparent 52%) 0 0 / 100% 200%;
+  animation: tour-scan 1.1s linear infinite;
+}
+@keyframes tour-scan { from { background-position: 0 100%; } to { background-position: 0 -100%; } }
+.tour-msg { min-height: 20px; font-size: 14px; color: var(--ok); word-break: keep-all; }
+.tour-msg.bad { color: #ffb4a0; }
+.tour-ai-row { display: flex; gap: 8px; width: min(88vw, 420px); }
+.tour-ai-row[hidden] { display: none; }
+.tour-ai-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+}
+.tour-ai-row button {
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #7aa2ff, #a46bff);
+  color: #fff;
+  font-weight: 800;
+}
+.tour-ai-row button:disabled { opacity: 0.5; }
+
+/* ③ 넣기 */
+.tour-final { width: min(56vw, 34vh, 220px); aspect-ratio: 1; border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); }
+
+/* 실제 캔버스 위 내 작품 테두리 */
+#tour-mark {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  pointer-events: none;
+  border: 3px solid #FFD635;
+  border-radius: 3px;
+  box-shadow: 0 0 18px rgba(255, 214, 53, 0.85), inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+  animation: mark-pulse 1.2s ease-in-out infinite;
+  transform-origin: 0 0;
+}
+#tour-mark[hidden] { display: none; }
+#tour-mark span {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #FFD635;
+  color: #111;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+@keyframes mark-pulse { 50% { box-shadow: 0 0 4px rgba(255, 214, 53, 0.4), inset 0 0 0 1px rgba(0, 0, 0, 0.25); } }
+#tour-done {
+  position: fixed;
+  z-index: 31;
+  left: 50%;
+  bottom: calc(var(--sheet-h, 200px) + 54px); /* 소개·QR 버튼 위 */
+  transform: translateX(-50%);
+  width: min(calc(100vw - 24px), 420px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid rgba(255, 214, 53, 0.45);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  font-size: 14px;
+  word-break: keep-all;
+}
+#tour-done[hidden] { display: none; }
+#tour-done > div { flex: 1; }
+#tour-done b { color: #FFD635; }
+#tour-done button {
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 800;
+}

@@ -18,6 +18,7 @@ import {
   type Me,
   type StockInfo,
 } from './api'
+import { initTour, tourRender } from './tour'
 import { BASE_COLORS, Board, PALETTE, PICKER_GRAY_START, PICKER_HUES, PICKER_TONES, SIZE, Screen, View, clamp } from './board'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -119,6 +120,7 @@ function render() {
   } else {
     regionBox.hidden = true
   }
+  tourRender()
   scheduleUrlUpdate()
 }
 view.onChange = render
@@ -1318,3 +1320,17 @@ setInterval(tickStock, 250)
 setInterval(() => {
   if (document.visibilityState === 'visible' && me?.type === 'MEMBER') refreshMe()
 }, 60_000)
+
+// ───────────────────────── 소개 · 체험 (왼쪽 아래 "소개") ─────────────────────────
+initTour({
+  view,
+  board,
+  toast,
+  prepare() {
+    setAccountOpen(false)
+    adminEl.hidden = true
+    setQrOpen(false)
+    if (editMode) setEditMode(false)
+    if (aiMode) aiToggle.click()
+  },
+})

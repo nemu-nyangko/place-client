@@ -152,3 +152,16 @@ export function loginUrl(): string {
   const returnTo = window.location.origin + window.location.pathname + window.location.search
   return `${API_BASE}/api/auth/datagsm/login?return_to=${encodeURIComponent(returnTo)}`
 }
+
+/** 소개 페이지 체험: 16×16 그림(행 우선 256칸, 기본색 0~15) */
+export const tutorialStatus = () => request<{ aiAvailable: boolean; stamped: boolean; size: number }>('/api/tutorial')
+export const tutorialRetouch = (pixels: number[], prompt: string) =>
+  request<{ pixels: number[]; changed: number; message: string }>('/api/tutorial/retouch', {
+    method: 'POST',
+    body: JSON.stringify({ pixels, prompt }),
+  })
+export const tutorialStamp = (pixels: number[]) =>
+  request<{ x: number; y: number; size: number; placed: number }>('/api/tutorial/stamp', {
+    method: 'POST',
+    body: JSON.stringify({ pixels }),
+  })

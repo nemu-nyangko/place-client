@@ -56,6 +56,80 @@
     </div>
 
     <button id="qr-btn" type="button" aria-label="QR 코드 보기">QR 생성</button>
+    <button id="tour-btn" type="button" aria-label="g/place 소개와 체험">소개</button>
+
+    <div id="tour" hidden role="dialog" aria-label="g/place 소개와 체험">
+      <button id="tour-close" class="tour-x" type="button" aria-label="닫기">✕</button>
+
+      <section class="tour-stage" data-stage="start">
+        <div class="tour-logo"><span class="logo"></span>g/place</div>
+        <h2>1분 체험</h2>
+        <ol class="tour-steps">
+          <li><b>10초 소개</b><span>g/place가 뭔지 짧게</span></li>
+          <li><b>16×16 칸에 그리기</b><span>손가락이나 마우스로 쓱쓱</span></li>
+          <li><b>AI로 다듬기</b><span>낙서를 작품으로</span></li>
+          <li><b>진짜 캔버스에 넣기</b><span>모두가 보는 캔버스의 빈자리에</span></li>
+        </ol>
+        <button id="tour-go" class="tour-primary" type="button">시작하기</button>
+      </section>
+
+      <section class="tour-stage" data-stage="intro" hidden>
+        <canvas id="tour-anim"></canvas>
+        <div id="tour-cap" class="tour-cap"></div>
+        <div class="tour-progress"><div id="tour-progress-fill"></div></div>
+        <button id="tour-skip" class="tour-ghost" type="button">건너뛰기 ›</button>
+      </section>
+
+      <section class="tour-stage" data-stage="draw" hidden>
+        <div class="tour-head"><span class="tour-step">1/3</span><b>직접 그려 보기</b></div>
+        <p class="tour-sub">16×16 칸에 아무거나 그려 보세요. 끌면 이어서 칠해져요.</p>
+        <canvas id="tour-grid" class="tour-grid" aria-label="16×16 그림판"></canvas>
+        <div id="tour-palette" class="tour-palette" role="radiogroup" aria-label="색상"></div>
+        <div class="tour-tools">
+          <button id="tour-erase" type="button">지우개</button>
+          <button id="tour-undo" type="button">되돌리기</button>
+          <button id="tour-clear" type="button">전체 지우기</button>
+        </div>
+        <div class="tour-actions">
+          <span id="tour-count" class="tour-count"></span>
+          <button id="tour-to-ai" class="tour-primary" type="button" disabled>다 그렸어요 →</button>
+        </div>
+      </section>
+
+      <section class="tour-stage" data-stage="ai" hidden>
+        <div class="tour-head"><span class="tour-step">2/3</span><b>AI로 다듬기</b></div>
+        <p class="tour-sub">AI가 내 그림을 살려서 완성해 줘요. 마음에 드는 쪽을 골라 주세요.</p>
+        <div class="tour-compare">
+          <button id="tour-pick-mine" class="tour-pick" type="button"><canvas id="tour-mine"></canvas><span>내 그림</span></button>
+          <button id="tour-pick-ai" class="tour-pick empty" type="button"><canvas id="tour-ai"></canvas><span>AI 버전</span></button>
+        </div>
+        <div id="tour-ai-msg" class="tour-msg"></div>
+        <div id="tour-ai-row" class="tour-ai-row">
+          <input id="tour-prompt" type="text" maxlength="300" placeholder="원하는 느낌 (비워도 돼요) 예: 더 귀엽게" />
+          <button id="tour-ai-go" type="button">AI로 다듬기</button>
+        </div>
+        <div class="tour-actions">
+          <button id="tour-back" class="tour-ghost" type="button">← 다시 그리기</button>
+          <button id="tour-to-stamp" class="tour-primary" type="button">이걸로 할게요 →</button>
+        </div>
+      </section>
+
+      <section class="tour-stage" data-stage="stamp" hidden>
+        <div class="tour-head"><span class="tour-step">3/3</span><b>진짜 캔버스에 넣기</b></div>
+        <canvas id="tour-final" class="tour-final" aria-label="넣을 작품"></canvas>
+        <p class="tour-sub">지금 모두가 보고 있는 512×512 캔버스의 빈자리 중 한 곳에 무작위로 들어가요.<br />누가 방금 그리고 있는 곳은 피해서 넣어요.</p>
+        <div id="tour-stamp-msg" class="tour-msg"></div>
+        <div class="tour-actions">
+          <button id="tour-back2" class="tour-ghost" type="button">← 뒤로</button>
+          <button id="tour-stamp-go" class="tour-primary" type="button">캔버스에 넣기</button>
+        </div>
+      </section>
+    </div>
+    <div id="tour-mark" hidden><span>내 작품</span></div>
+    <div id="tour-done" hidden role="status">
+      <div><b>완성!</b> <span id="tour-done-text"></span></div>
+      <button id="tour-done-close" type="button">닫기</button>
+    </div>
     <div id="qr" hidden role="dialog" aria-label="QR 코드">
       <div class="qr-card">
         <b>같이 그려요!</b>

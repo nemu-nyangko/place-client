@@ -528,9 +528,11 @@ function flyTo(x: number, y: number): Promise<void> {
   const [sx, sy] = v.toCanvas(v.areaW / 2, v.areaH / 2)
   const s0 = v.scale
   const fit = v.fitScale()
-  const target = clamp((Math.min(v.areaW, v.areaH) * 0.42) / N, fit, 24)
+  // 위 상단 바(약 50px)와 아래 완성 카드·소개/QR 버튼(약 110px) 사이 공간의 가운데에 크게
+  const free = Math.max(120, v.areaH - 160)
+  const target = clamp(Math.min(v.areaW * 0.6, free * 0.7) / N, fit, 24)
   const tx = x + N / 2 - 0.5
-  const ty = y + N / 2 - 0.5
+  const ty = y + N / 2 - 0.5 + 30 / target
   const legs = [
     { from: [sx, sy, s0], to: [255.5, 255.5, fit], ms: 650 },
     { from: [255.5, 255.5, fit], to: [tx, ty, target], ms: 1300 },

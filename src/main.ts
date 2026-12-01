@@ -966,6 +966,8 @@ function renderUser() {
   userChip.textContent = member ? `${me.name ?? '회원'}${me.admin ? ' · 관리자' : ''}` : '게스트'
   userChip.classList.toggle('member', member)
   userChip.classList.toggle('admin', !!me.admin)
+  // 소개·체험은 부스(관리자 기기)에서만. 게스트가 쓰면 캔버스에 16×16 작품을 끝없이 넣을 수 있다
+  $('tour-btn').hidden = !me.admin
   loginCta.hidden = member || !me.loginAvailable
   aiToggle.classList.toggle('locked', !member)
   if (!member) {
@@ -1522,6 +1524,7 @@ initTour({
   view,
   board,
   toast,
+  isAdmin: () => !!me?.admin,
   prepare() {
     setAccountOpen(false)
     adminEl.hidden = true

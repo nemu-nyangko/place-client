@@ -728,6 +728,7 @@ button { font: inherit; cursor: pointer; }
   font-size: 12px;
   font-weight: 700;
 }
+#tour-btn[hidden] { display: none; }
 .mapview #tour-btn, .mapview #tour-done, .mapview #tour-mark { display: none !important; }
 
 #tour {

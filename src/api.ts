@@ -154,7 +154,7 @@ export function loginUrl(): string {
 }
 
 /** 소개 페이지 체험: 16×16 그림(행 우선 256칸, 기본색 0~15) */
-export const tutorialStatus = () => request<{ aiAvailable: boolean; stamped: boolean; size: number }>('/api/tutorial')
+export const tutorialStatus = () => request<{ aiAvailable: boolean; size: number }>('/api/tutorial')
 export const tutorialRetouch = (pixels: number[], prompt: string) =>
   request<{ pixels: number[]; changed: number; message: string }>('/api/tutorial/retouch', {
     method: 'POST',

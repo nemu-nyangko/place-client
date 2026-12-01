@@ -13,6 +13,8 @@ export interface TourDeps {
   view: View
   board: Board
   toast: (msg: string, ms?: number) => void
+  /** 소개는 부스(관리자 기기)에서만 */
+  isAdmin: () => boolean
   /** 다른 창·모드(편집, AI, 계정 카드 등)를 닫는다 */
   prepare: () => void
   /** 실제 캔버스 화면을 16×16 연습 캔버스로 바꿔 그리게 한다 (main 이 구현) */
@@ -33,7 +35,7 @@ let art: number[] = new Array(N * N).fill(0)
 let aiArt: number[] | null = null
 let useAi = false
 let coached = false // 튜토리얼 말풍선은 처음 그릴 때 한 번만
-let status: { aiAvailable: boolean; stamped: boolean } = { aiAvailable: true, stamped: false }
+let status: { aiAvailable: boolean } = { aiAvailable: true }
 let mark: { x: number; y: number } | null = null
 let introRaf = 0
 
@@ -52,7 +54,19 @@ function show(next: Stage) {
 }
 
 function open() {
+  if (!d.isAdmin()) return // 부스(관리자 기기)에서만
   d.prepare()
+  // 부스에서는 다음 사람이 이어서 하므로 매번 처음부터: 그림·AI 결과·이름·튜토리얼
+  art = new Array(N * N).fill(0)
+  aiArt = null
+  useAi = false
+  coached = false
+  mark = null
+  tourRender()
+  $('tour-done').hidden = true
+  $<HTMLInputElement>('tour-name').value = ''
+  $<HTMLInputElement>('tour-prompt').value = ''
+  $('tour-ai-go').textContent = 'AI로 다듬기'
   overlay().hidden = false
   document.body.classList.add('tour-open')
   show('start')
@@ -396,7 +410,9 @@ async function runAi() {
     const body = e instanceof ApiError ? e.body : {}
     setAiMsg(
       status === 429
-        ? 'AI 체험은 하루 3번까지예요. 내 그림으로 계속할 수 있어요'
+        ? 'AI가 지금 너무 바빠요. 잠시 후 다시 눌러 주세요'
+        : status === 403
+          ? '관리자 계정에서만 AI 체험을 쓸 수 있어요'
         : status === 422
           ? String(body.message || '그 요청은 그릴 수 없어요')
           : status === 503
@@ -415,11 +431,11 @@ async function runAi() {
 function enterStamp() {
   requestAnimationFrame(() => paintArt($('tour-final'), finalArt()))
   const msg = $('tour-stamp-msg')
-  msg.classList.toggle('bad', status.stamped)
-  msg.textContent = status.stamped ? '이미 작품을 넣었어요. 한 사람당 한 번만 넣을 수 있어요' : ''
+  msg.classList.remove('bad')
+  msg.textContent = ''
   updateName()
   // 폰에서는 키보드가 그림을 가리므로 PC 에서만 바로 입력 칸으로
-  if (!status.stamped && matchMedia('(pointer: fine)').matches) $('tour-name').focus()
+  if (matchMedia('(pointer: fine)').matches) $('tour-name').focus()
 }
 
 /** 만든이 이름: 앞뒤 공백 정리, 서버와 같이 1~12글자 */
@@ -429,7 +445,7 @@ function updateName() {
   const name = nameValue()
   const preview = $('tour-name-preview')
   preview.replaceChildren('캔버스에는 ', Object.assign(document.createElement('b'), { textContent: `${name || '이름'} (체험)` }), '으로 보여요')
-  $<HTMLButtonElement>('tour-stamp-go').disabled = status.stamped || !name
+  $<HTMLButtonElement>('tour-stamp-go').disabled = !name
 }
 
 async function stamp() {
@@ -446,7 +462,6 @@ async function stamp() {
   msg.textContent = '빈자리를 찾는 중…'
   try {
     const res = await tutorialStamp(pixels, name)
-    status.stamped = true
     close()
     // WS 로 곧 확정되지만 바로 보이게 먼저 그려 둔다
     pixels.forEach((c, i) => c && d.board.set(res.x + (i % N), res.y + Math.floor(i / N), c))
@@ -457,21 +472,18 @@ async function stamp() {
     $('tour-done').hidden = false
   } catch (e) {
     const s = e instanceof ApiError ? e.status : 0
-    if (s === 409) status.stamped = true
     msg.classList.add('bad')
     msg.textContent =
-      s === 409
-        ? '이미 작품을 넣었어요. 한 사람당 한 번만 넣을 수 있어요'
+      s === 403
+        ? '관리자 계정에서만 캔버스에 넣을 수 있어요'
         : s === 503
           ? '지금은 캔버스에 빈자리가 없어요'
-          : s === 429
-            ? '지금 체험하는 사람이 많아요. 잠시 후 다시 눌러 주세요'
             : s === 400 && e instanceof ApiError && e.body.invalidName
               ? '이름을 1~12글자로 적어 주세요'
               : s === 400
               ? `칠한 칸이 ${MIN_CELLS}개 이상이어야 해요`
               : '네트워크 오류 — 다시 눌러 주세요'
-    go.disabled = s === 409 || !name
+    go.disabled = !name
   }
 }
 

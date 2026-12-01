@@ -772,33 +772,10 @@ button { font: inherit; cursor: pointer; }
 .tour-logo { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; }
 .tour-logo .logo { width: 22px; height: 22px; }
 .tour-stage h2 { margin: 0; font-size: 30px; letter-spacing: -0.02em; }
-.tour-steps { list-style: none; margin: 4px 0 8px; padding: 0; width: 100%; display: grid; gap: 8px; counter-reset: s; }
-.tour-steps li {
-  counter-increment: s;
-  display: grid;
-  grid-template-columns: 30px 1fr;
-  grid-template-rows: auto auto;
-  column-gap: 12px;
-  align-items: center;
-  text-align: left;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-.tour-steps li::before {
-  content: counter(s);
-  grid-row: span 2;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: #fff;
-  font-weight: 800;
-}
-.tour-steps li span { color: var(--muted); font-size: 13px; }
+.tour-logo-big { font-size: 40px; gap: 12px; letter-spacing: -0.02em; }
+.tour-logo-big .logo { width: 40px; height: 40px; }
+.tour-tagline { margin: 0 0 18px; color: var(--muted); font-size: 17px; line-height: 1.5; word-break: keep-all; }
+.tour-tagline .nowrap { white-space: nowrap; }
 .tour-primary {
   min-width: 180px;
   padding: 14px 22px;

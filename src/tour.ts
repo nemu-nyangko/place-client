@@ -479,22 +479,38 @@ async function runAi() {
 // ───────── 진짜 캔버스에 넣기 ─────────
 function enterStamp() {
   requestAnimationFrame(() => paintArt($('tour-final'), finalArt(), false))
-  const go = $<HTMLButtonElement>('tour-stamp-go')
   const msg = $('tour-stamp-msg')
-  go.disabled = status.stamped
   msg.classList.toggle('bad', status.stamped)
   msg.textContent = status.stamped ? '이미 작품을 넣었어요. 한 사람당 한 번만 넣을 수 있어요' : ''
+  updateName()
+  // 폰에서는 키보드가 그림을 가리므로 PC 에서만 바로 입력 칸으로
+  if (!status.stamped && matchMedia('(pointer: fine)').matches) $('tour-name').focus()
+}
+
+/** 만든이 이름: 앞뒤 공백 정리, 서버와 같이 1~12글자 */
+const nameValue = () => $<HTMLInputElement>('tour-name').value.replace(/\s+/g, ' ').trim()
+
+function updateName() {
+  const name = nameValue()
+  const preview = $('tour-name-preview')
+  preview.replaceChildren('캔버스에는 ', Object.assign(document.createElement('b'), { textContent: `${name || '이름'} (체험)` }), '으로 보여요')
+  $<HTMLButtonElement>('tour-stamp-go').disabled = status.stamped || !name
 }
 
 async function stamp() {
   const go = $<HTMLButtonElement>('tour-stamp-go')
   const msg = $('tour-stamp-msg')
   const pixels = finalArt()
+  const name = nameValue()
+  if (!name) {
+    $('tour-name').focus()
+    return
+  }
   go.disabled = true
   msg.classList.remove('bad')
   msg.textContent = '빈자리를 찾는 중…'
   try {
-    const res = await tutorialStamp(pixels)
+    const res = await tutorialStamp(pixels, name)
     status.stamped = true
     close()
     // WS 로 곧 확정되지만 바로 보이게 먼저 그려 둔다
@@ -515,10 +531,12 @@ async function stamp() {
           ? '지금은 캔버스에 빈자리가 없어요'
           : s === 429
             ? '지금 체험하는 사람이 많아요. 잠시 후 다시 눌러 주세요'
-            : s === 400
+            : s === 400 && e instanceof ApiError && e.body.invalidName
+              ? '이름을 1~12글자로 적어 주세요'
+              : s === 400
               ? `칠한 칸이 ${MIN_CELLS}개 이상이어야 해요`
               : '네트워크 오류 — 다시 눌러 주세요'
-    go.disabled = s === 409
+    go.disabled = s === 409 || !name
   }
 }
 
@@ -589,6 +607,12 @@ export function initTour(deps: TourDeps) {
     renderAiPick()
   })
   $('tour-stamp-go').addEventListener('click', stamp)
+  const nameInput = $<HTMLInputElement>('tour-name')
+  nameInput.addEventListener('input', updateName)
+  nameInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') e.stopPropagation() // 편집 단축키(Ctrl+Z 등)가 캔버스로 가지 않게
+    if (e.key === 'Enter' && !e.isComposing && !$<HTMLButtonElement>('tour-stamp-go').disabled) stamp()
+  })
   $('tour-erase').addEventListener('click', () => {
     erasing = !erasing
     renderPalette()

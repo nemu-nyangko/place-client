@@ -160,8 +160,8 @@ export const tutorialRetouch = (pixels: number[], prompt: string) =>
     method: 'POST',
     body: JSON.stringify({ pixels, prompt }),
   })
-export const tutorialStamp = (pixels: number[]) =>
+export const tutorialStamp = (pixels: number[], name: string) =>
   request<{ x: number; y: number; size: number; placed: number }>('/api/tutorial/stamp', {
     method: 'POST',
-    body: JSON.stringify({ pixels }),
+    body: JSON.stringify({ pixels, name }),
   })

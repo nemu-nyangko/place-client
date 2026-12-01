@@ -111,6 +111,11 @@
       <section class="tour-stage" data-stage="stamp" hidden>
         <div class="tour-head"><span class="tour-step">3/3</span><b>진짜 캔버스에 넣기</b></div>
         <canvas id="tour-final" class="tour-final" aria-label="넣을 작품"></canvas>
+        <label class="tour-name">
+          <span>만든이 이름</span>
+          <input id="tour-name" type="text" maxlength="12" autocomplete="off" enterkeyhint="done" placeholder="예: 임서하" />
+        </label>
+        <p id="tour-name-preview" class="tour-name-preview">캔버스에는 <b>이름 (체험)</b>으로 보여요</p>
         <p class="tour-sub">지금 모두가 보고 있는 512×512 캔버스의 빈자리 중 한 곳에 무작위로 들어가요.<br />누가 방금 그리고 있는 곳은 피해서 넣어요.</p>
         <div id="tour-stamp-msg" class="tour-msg"></div>
         <div class="tour-actions">

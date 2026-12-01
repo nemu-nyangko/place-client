@@ -910,6 +910,22 @@ button { font: inherit; cursor: pointer; }
 /* ③ 넣기 */
 .tour-final { width: min(56vw, 34vh, 220px); aspect-ratio: 1; border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); }
 
+.tour-name { display: flex; align-items: center; gap: 10px; width: min(88vw, 320px); }
+.tour-name span { flex: none; color: var(--muted); font-size: 14px; font-weight: 700; }
+.tour-name input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+}
+.tour-name input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tour-name-preview { margin: -6px 0 0; color: var(--muted); font-size: 13px; }
+.tour-name-preview b { color: var(--text); }
+
 /* 실제 캔버스 위 내 작품 테두리 */
 #tour-mark {
   position: fixed;

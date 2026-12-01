@@ -1,4 +1,5 @@
-*.log
-tmp_*.py
-.env
-node_modules/
+node_modules
+dist
+.vercel
+*.local
+.env*

@@ -822,31 +822,7 @@ button { font: inherit; cursor: pointer; }
 .tour-head { display: flex; align-items: center; gap: 10px; font-size: 20px; }
 .tour-step { padding: 3px 9px; border-radius: 999px; background: rgba(255, 69, 0, 0.15); color: #ff8a5c; font-size: 13px; font-weight: 800; }
 .tour-sub { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; word-break: keep-all; }
-.tour-grid {
-  width: min(86vw, 46vh, 380px);
-  aspect-ratio: 1;
-  border-radius: 6px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
-  touch-action: none;
-  cursor: crosshair;
-}
-.tour-palette { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; width: min(86vw, 380px); }
-.tour-swatch { aspect-ratio: 1; border-radius: 8px; border: 2px solid rgba(255, 255, 255, 0.12); padding: 0; }
-.tour-swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
-.tour-tools { display: flex; gap: 8px; }
-.tour-tools button {
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 700;
-}
-.tour-tools button.on { background: var(--text); color: var(--bg); }
-.tour-tools button:disabled { opacity: 0.4; }
-.tour-actions { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex-wrap: wrap; }
-.tour-count { color: var(--muted); font-size: 13px; }
+
 
 /* AI 로 다듬기 */
 .tour-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: min(88vw, 420px); }
@@ -983,3 +959,111 @@ button { font: inherit; cursor: pointer; }
   color: #fff;
   font-weight: 800;
 }
+
+.tour-actions { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex-wrap: wrap; }
+
+/* ───────── 소개 체험: 연습 캔버스 (실제 화면 그대로) ───────── */
+.practicing #topbar,
+.practicing #qr-btn,
+.practicing #tour-btn,
+.practicing #zoombar,
+.practicing #notice,
+.practicing #login-cta,
+.practicing #ai-toggle,
+.practicing #conn { display: none !important; }
+#practice-bar {
+  position: fixed;
+  z-index: 20;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 20px), 560px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(27, 30, 37, 0.92);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+#practice-bar[hidden] { display: none; }
+#practice-bar button {
+  flex: none;
+  height: 38px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 800;
+  font-size: 15px;
+}
+#practice-exit,
+#practice-undo { width: 38px; font-size: 17px !important; display: grid; place-items: center; }
+#practice-undo:disabled { opacity: 0.35; }
+#practice-done { padding: 0 14px; background: var(--accent) !important; color: #fff !important; }
+#practice-done:disabled { opacity: 0.4; }
+.pb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.pb-text b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-text span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 튜토리얼 말풍선: 해야 할 곳을 노란 고리로 가리키고, 그 행동을 하면 다음으로 */
+#coach-ring {
+  position: fixed;
+  z-index: 24;
+  left: 0;
+  top: 0;
+  border: 3px solid #ffd635;
+  border-radius: 10px;
+  pointer-events: none;
+  animation: coach-pulse 1.4s ease-in-out infinite;
+  transition: transform 0.25s ease, width 0.25s ease, height 0.25s ease;
+}
+#coach-ring[hidden] { display: none; }
+@keyframes coach-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 214, 53, 0.55); }
+  50% { box-shadow: 0 0 0 8px rgba(255, 214, 53, 0); }
+}
+#coach {
+  position: fixed;
+  z-index: 25;
+  left: 0;
+  top: 0;
+  width: min(calc(100vw - 32px), 300px);
+  padding: 12px 14px 10px;
+  border-radius: 14px;
+  background: #ffd635;
+  color: #1a1a1a;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  transition: transform 0.25s ease;
+}
+#coach[hidden] { display: none; }
+#coach::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--ax, 50%) - 8px);
+  bottom: -8px;
+  border: 8px solid transparent;
+  border-bottom: 0;
+  border-top-color: #ffd635;
+}
+#coach.below::after { bottom: auto; top: -8px; border: 8px solid transparent; border-top: 0; border-bottom-color: #ffd635; }
+#coach.center::after { display: none; }
+#coach-step { font-size: 12px; font-weight: 800; opacity: 0.6; }
+#coach-step:empty { display: none; }
+#coach-text { margin: 2px 0 8px; font-size: 15px; font-weight: 700; line-height: 1.45; word-break: keep-all; white-space: pre-line; }
+.coach-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.coach-actions button {
+  pointer-events: auto;
+  border: 0;
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  background: rgba(0, 0, 0, 0.1);
+  color: #1a1a1a;
+}
+#coach-ok { background: #1a1a1a; color: #ffd635; }
+#coach-ok[hidden] { display: none; }

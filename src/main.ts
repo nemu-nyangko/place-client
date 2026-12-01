@@ -19,6 +19,7 @@ import {
   type StockInfo,
 } from './api'
 import { initTour, tourRender } from './tour'
+import { coachActive, coachEvent, coachLayout, initCoach, startCoach, stopCoach, type CoachStep } from './coach'
 import { BASE_COLORS, Board, PALETTE, PICKER_GRAY_START, PICKER_HUES, PICKER_TONES, SIZE, Screen, View, clamp } from './board'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -50,6 +51,14 @@ let aiMode = false
 /** 편집 모드: 여러 칸을 골라 한 번에 찍기. 고를 수 있는 칸 수 = 지금 가진 픽셀 수 */
 let editMode = false
 let mapView = false // 관리자 지도 보기(시연용) 중인지
+/** 소개 체험: 실제 화면 그대로 16×16 연습 캔버스에 그리는 중. 서버에는 아무것도 보내지 않는다 */
+let practice: {
+  board: Board
+  undo: Uint8Array[]
+  saved: { x: number; y: number; scale: number; selected: { x: number; y: number } | null }
+  onDone: (art: number[]) => void
+  onExit: () => void
+} | null = null
 const editCells = new Map<number, { x: number; y: number }>() // key = y * SIZE + x, 고른 순서 유지
 let aiReadyAt = 0
 const stock = { n: 0, max: 0, regen: 60, nextAt: 0, unlimited: false }
@@ -97,6 +106,13 @@ function layoutSheet() {
   document.documentElement.style.setProperty('--area-h', `${innerHeight - sheetH}px`)
   // 남은 캔버스 영역이 너무 좁으면 확대 바를 숨긴다(핀치·휠은 그대로 된다)
   $<HTMLDivElement>('zoombar').hidden = innerHeight - sheetH < 180
+  if (practice) {
+    // 연습 캔버스는 가운데 놓이므로, 위 체험 막대에 가리지 않을 만큼만 키운다
+    const w = innerWidth
+    const h = innerHeight - sheetH
+    const top = practiceBar.getBoundingClientRect().bottom + 12
+    view.fitPad = clamp(Math.min(w * 0.92, h - 2 * top) / Math.min(w, h), 0.3, 0.95)
+  }
   view.setArea(innerWidth, innerHeight - sheetH)
 }
 
@@ -121,7 +137,8 @@ function render() {
     regionBox.hidden = true
   }
   tourRender()
-  scheduleUrlUpdate()
+  coachLayout()
+  if (!practice) scheduleUrlUpdate()
 }
 view.onChange = render
 
@@ -278,7 +295,7 @@ function zoomHint(touch: boolean) {
 function tap(sx: number, sy: number, touch: boolean) {
   if (mapView) return // 지도 보기에서는 칸을 고르지 않는다(탭하면 나가기 버튼만 보임)
   const [x, y] = view.toCanvas(sx, sy)
-  if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return
+  if (x < 0 || y < 0 || x >= view.size || y >= view.size) return
   if (editMode) {
     // 너무 작게 보이면 잘못 고르기 쉬워 칸을 넣지 않고 확대 방법만 알려 준다
     if (view.scale < 4) return zoomHint(touch)
@@ -319,6 +336,7 @@ function endStroke() {
     redoStack.length = 0
   }
   strokeBefore = null
+  if (practice && editCells.size >= 2) coachEvent('cells')
 }
 
 function clearHistory() {
@@ -363,12 +381,13 @@ function paintTo(x: number, y: number) {
   for (let i = stroke.last ? 1 : 0; i <= steps; i++) {
     const cx = Math.round(fx + ((x - fx) * i) / steps)
     const cy = Math.round(fy + ((y - fy) * i) / steps)
-    if (cx < 0 || cy < 0 || cx >= SIZE || cy >= SIZE) continue
+    if (cx < 0 || cy < 0 || cx >= view.size || cy >= view.size) continue
     const key = cy * SIZE + cx
     if (stroke.erase) {
       changed = editCells.delete(key) || changed
     } else if (!editCells.has(key)) {
-      if (editCells.size >= Math.max(stock.n, 0)) {
+      // 체험 연습 캔버스는 픽셀을 쓰지 않으니 제한 없음
+      if (!practice && editCells.size >= Math.max(stock.n, 0)) {
         if (!stroke.capped) {
           stroke.capped = true
           vibrate(30)
@@ -403,14 +422,15 @@ function setEditMode(on: boolean) {
   editToggle.textContent = on ? '✕ 편집 끝' : '편집'
   aiToggle.hidden = on
   if (on && aiMode) aiToggle.click()
-  if (on)
+  if (practice) coachEvent(on ? 'edit-on' : 'edit-off')
+  if (on && !coachActive())
     toast(
       matchMedia('(pointer: fine)').matches
         ? `끌어서 칸을 고르세요 · ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z'} 되돌리기`
         : '끌어서 칸을 고르세요 · 두 손가락으로 이동/확대',
       3000,
     )
-  else {
+  else if (!on) {
     $('coords').textContent = selected ? `(${selected.x}, ${selected.y})` : '탭해서 칸을 고르세요'
     $('pixel-owner').textContent = ''
   }
@@ -449,6 +469,7 @@ function select(x: number, y: number) {
   render()
   updatePlaceButton()
   clearTimeout(infoTimer)
+  if (practice) return coachEvent('select')
   infoTimer = window.setTimeout(async () => {
     try {
       const info = await pixelInfo(x, y)
@@ -512,6 +533,7 @@ function setColor(c: number) {
   }
   renderPalette()
   if (editMode) screen.request()
+  if (practice) coachEvent('color')
 }
 
 function setPickerOpen(open: boolean) {
@@ -638,6 +660,14 @@ function tickStock() {
 }
 
 function renderStock() {
+  if (practice) {
+    $('stock-n').textContent = '∞'
+    $('stock-max').textContent = ''
+    $('stock-fill').style.width = '100%'
+    $('stock-next').textContent = '체험 중 · 무제한'
+    updatePlaceButton()
+    return
+  }
   if (stock.unlimited) {
     // 관리자: 찍어도 줄지 않는다 (낙관적 차감 직후에도 가득 찬 것으로 보여 준다)
     stock.n = stock.max
@@ -661,6 +691,19 @@ function renderStock() {
 function updatePlaceButton() {
   if (aiMode) return
   placeBtn.classList.remove('waiting')
+  if (practice) {
+    const n = editCells.size
+    if (editMode) {
+      $('coords').textContent = `편집 · ${n}칸`
+      $('pixel-owner').textContent = n ? '고른 칸을 다시 끌면 지워져요' : '끌어서 칸 고르기'
+      placeBtn.disabled = n === 0
+      placeBtn.textContent = n ? `${n}칸 찍기` : '칸 고르기'
+    } else {
+      placeBtn.disabled = !selected
+      placeBtn.textContent = selected ? '찍기' : '칸 선택'
+    }
+    return
+  }
   if (editMode) {
     $('coords').textContent = stock.unlimited ? `편집 · ${editCells.size}칸` : `편집 · ${editCells.size}/${Math.max(stock.n, 0)}칸`
     $('pixel-owner').textContent = editCells.size ? '고른 칸을 다시 끌면 지워져요' : '끌어서 칸 고르기'
@@ -708,6 +751,7 @@ async function handlePlaceError(e: unknown) {
 
 /** 편집 모드: 고른 칸을 지금 색으로 한 번에 찍는다 */
 async function placeMany() {
+  if (practice) return practicePlace([...editCells.values()])
   const cells = [...editCells.values()].slice(0, Math.max(stock.n, 0))
   if (!cells.length || placing) return
   const chosen = color
@@ -743,6 +787,7 @@ async function placeMany() {
 
 placeBtn.addEventListener('click', async () => {
   if (editMode) return placeMany()
+  if (practice) return selected && practicePlace([selected])
   if (!selected || placing || stock.n <= 0) return
   const { x, y } = selected
   const before = board.get(x, y)
@@ -1243,7 +1288,7 @@ userChip.addEventListener('click', () => {
 window.addEventListener('resize', () => {
   screen.resize()
   layoutSheet()
-  if (mapView) view.fit() // 시연 중 화면을 돌리거나 전체화면이 되면 다시 꽉 맞춘다
+  if (mapView || practice) view.fit() // 시연 중 화면을 돌리거나 전체화면이 되면 다시 꽉 맞춘다
   render()
 })
 
@@ -1322,6 +1367,157 @@ setInterval(() => {
 }, 60_000)
 
 // ───────────────────────── 소개 · 체험 (왼쪽 아래 "소개") ─────────────────────────
+// ───────────────────────── 소개 체험: 16×16 연습 캔버스 ─────────────────────────
+// 실제 캔버스와 같은 화면(팔레트·컬러피커·편집·찍기)을 그대로 쓰고, 보드만 16×16 연습 보드로 바꾼다.
+const PRACTICE_N = 16
+const PRACTICE_MIN = 4
+const practiceBar = $<HTMLDivElement>('practice-bar')
+
+const practiceArt = () => (practice ? Array.from(practice.board.pixels) : [])
+
+/** 연습 보드에 칠하기 (찍기·N칸 찍기 공통). 되돌리기 기록을 남긴다 */
+function practicePlace(cells: { x: number; y: number }[]) {
+  if (!practice || !cells.length) return
+  practice.undo.push(practice.board.pixels.slice())
+  if (practice.undo.length > 100) practice.undo.shift()
+  for (const c of cells) practice.board.set(c.x, c.y, color)
+  vibrate(12)
+  if (editMode) {
+    editCells.clear()
+    clearHistory()
+    coachEvent('place-many')
+    if (!coachActive()) toast(`${cells.length}칸 칠했어요`, 1200)
+  } else {
+    coachEvent('place')
+  }
+  screen.request()
+  updatePlaceButton()
+  renderPracticeBar()
+}
+
+function practiceUndo() {
+  const prev = practice?.undo.pop()
+  if (!practice || !prev) return
+  practice.board.load(prev)
+  vibrate(5)
+  renderPracticeBar()
+}
+
+function renderPracticeBar() {
+  if (!practice) return
+  const n = practiceArt().filter((c) => c !== 0).length
+  $('practice-count').textContent = n < PRACTICE_MIN ? `${PRACTICE_MIN - n}칸 더 칠해 주세요` : `${n}칸 칠했어요`
+  $<HTMLButtonElement>('practice-done').disabled = n < PRACTICE_MIN
+  $<HTMLButtonElement>('practice-undo').disabled = practice.undo.length === 0
+}
+
+const fine = () => matchMedia('(pointer: fine)').matches
+/** 화면에서 연습 보드 칸 (x, y)~(x+w, y+h) 영역 */
+const cellsRect = (x: number, y: number, w: number, h: number) =>
+  new DOMRect(view.x + x * view.scale, view.y + y * view.scale, w * view.scale, h * view.scale)
+const elRect = (id: string) => {
+  const el = document.getElementById(id)
+  return el && !el.hidden ? el.getBoundingClientRect() : null
+}
+
+const COACH_STEPS: CoachStep[] = [
+  { id: 'select', target: () => cellsRect(7, 5, 1, 1), text: () => `칸을 하나 ${fine() ? '클릭' : '탭'}해서 골라요`, done: ['select'] },
+  {
+    id: 'color',
+    target: () => elRect('palette'),
+    text: () => '칠할 색을 골라요\n맨 왼쪽 무지개 버튼을 누르면 더 많은 색이 나와요',
+    done: ['color'],
+  },
+  { id: 'place', target: () => elRect('place'), text: () => '‘찍기’를 누르면 고른 칸이 칠해져요', done: ['place'] },
+  { id: 'edit', target: () => elRect('edit-toggle'), text: () => '여러 칸을 한 번에 칠하려면 ‘편집’을 눌러요', done: ['edit-on'] },
+  {
+    id: 'drag',
+    target: () => cellsRect(4, 10, 8, 1),
+    text: () =>
+      `칸 위를 ${fine() ? '드래그해서' : '손가락으로 끌어서'} 여러 칸을 골라요\n고른 칸을 다시 끌면 지워져요${fine() ? ` · ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z'} 되돌리기` : ''}`,
+    done: ['cells'],
+    back: ['edit-off', 'edit'],
+  },
+  {
+    id: 'place-many',
+    target: () => elRect('place'),
+    text: () => `‘${editCells.size}칸 찍기’로 한 번에 칠해요`,
+    done: ['place-many'],
+    back: ['edit-off', 'edit'],
+  },
+  {
+    id: 'finish',
+    target: () => elRect('practice-done'),
+    text: () => '이제 마음껏 그려 보세요!\n흰색으로 찍으면 지워지고, 위의 되돌리기 버튼으로 되돌릴 수 있어요. 다 그렸으면 여기를 눌러요',
+    done: ['done'],
+    final: true,
+  },
+]
+
+function startPractice(art: number[], opts: { coach: boolean; onDone: (art: number[]) => void; onExit: () => void }) {
+  if (editMode) setEditMode(false)
+  if (aiMode) aiToggle.click()
+  if (!pickerEl.hidden) setPickerOpen(false)
+  const pb = new Board(PRACTICE_N)
+  art.forEach((c, i) => c && pb.set(i % PRACTICE_N, Math.floor(i / PRACTICE_N), c))
+  pb.onDirty = () => screen.request()
+  practice = { board: pb, undo: [], saved: { x: view.x, y: view.y, scale: view.scale, selected }, onDone: opts.onDone, onExit: opts.onExit }
+  selected = null
+  screen.board = pb
+  view.size = PRACTICE_N
+  view.max = 400
+  document.body.classList.add('practicing')
+  practiceBar.hidden = false
+  $('coords').textContent = `${fine() ? '클릭' : '탭'}해서 칸을 고르세요`
+  $('pixel-owner').textContent = ''
+  layoutSheet()
+  view.fit()
+  renderStock()
+  renderPracticeBar()
+  if (opts.coach) startCoach(COACH_STEPS)
+  render()
+}
+
+function stopPractice() {
+  if (!practice) return
+  const { saved } = practice
+  if (editMode) setEditMode(false)
+  stopCoach()
+  practice = null
+  screen.board = board
+  view.size = SIZE
+  view.fitPad = mapView ? 0.99 : 0.94
+  view.max = 48
+  document.body.classList.remove('practicing')
+  practiceBar.hidden = true
+  selected = saved.selected
+  view.scale = saved.scale
+  view.x = saved.x
+  view.y = saved.y
+  layoutSheet() // 위치 제한을 다시 건다
+  $('coords').textContent = selected ? `(${selected.x}, ${selected.y})` : '탭해서 칸을 고르세요'
+  $('pixel-owner').textContent = ''
+  renderStock()
+  render()
+}
+
+$<HTMLButtonElement>('practice-exit').addEventListener('click', () => practice?.onExit())
+$<HTMLButtonElement>('practice-undo').addEventListener('click', practiceUndo)
+$<HTMLButtonElement>('practice-done').addEventListener('click', () => {
+  if (!practice) return
+  coachEvent('done')
+  practice.onDone(practiceArt())
+})
+window.addEventListener('keydown', (e) => {
+  if (!practice || e.key !== 'Escape') return
+  const t = e.target as HTMLElement | null
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
+  if (!pickerEl.hidden) return setPickerOpen(false)
+  if (editMode) return setEditMode(false)
+  practice.onExit()
+})
+initCoach(() => renderPracticeBar())
+
 initTour({
   view,
   board,
@@ -1333,4 +1529,5 @@ initTour({
     if (editMode) setEditMode(false)
     if (aiMode) aiToggle.click()
   },
+  practice: { start: startPractice, stop: stopPractice },
 })

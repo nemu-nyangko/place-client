@@ -68,7 +68,8 @@ const RGBA32 = new Uint32Array(
  * (CSS transform 으로 512px 캔버스를 키우면 모바일에서 레이어가 비트맵째 늘어나 흐려진다)
  */
 export class Board {
-  readonly pixels = new Uint8Array(SIZE * SIZE)
+  readonly size: number
+  readonly pixels: Uint8Array
   readonly source: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly image: ImageData
@@ -76,12 +77,15 @@ export class Board {
   private dirty = true
   onDirty: () => void = () => {}
 
-  constructor() {
+  /** [size] 는 실제 캔버스면 512, 소개 체험의 연습 캔버스면 16 */
+  constructor(size = SIZE) {
+    this.size = size
+    this.pixels = new Uint8Array(size * size)
     this.source = document.createElement('canvas')
-    this.source.width = SIZE
-    this.source.height = SIZE
+    this.source.width = size
+    this.source.height = size
     this.ctx = this.source.getContext('2d', { alpha: false })!
-    this.image = this.ctx.createImageData(SIZE, SIZE)
+    this.image = this.ctx.createImageData(size, size)
     this.rgba = new Uint32Array(this.image.data.buffer)
     this.rgba.fill(RGBA32[0])
   }
@@ -97,14 +101,14 @@ export class Board {
   }
 
   set(x: number, y: number, color: number) {
-    const i = y * SIZE + x
+    const i = y * this.size + x
     this.pixels[i] = color
     this.rgba[i] = RGBA32[color & 255]
     this.markDirty()
   }
 
   get(x: number, y: number): number {
-    return this.pixels[y * SIZE + x]
+    return this.pixels[y * this.size + x]
   }
 
   /** 서버 바이너리 프레임: N × (x:u16, y:u16, color:u8) */
@@ -113,7 +117,7 @@ export class Board {
       const x = view.getUint16(i)
       const y = view.getUint16(i + 2)
       const c = view.getUint8(i + 4)
-      if (x < SIZE && y < SIZE) this.set(x, y, c)
+      if (x < this.size && y < this.size) this.set(x, y, c)
     }
   }
 
@@ -136,7 +140,8 @@ export class Screen {
   private scheduled = false
   private dpr = 1
   private readonly canvas: HTMLCanvasElement
-  private readonly board: Board
+  /** 보여 줄 보드 — 소개 체험 중에는 16×16 연습 보드로 바뀐다 */
+  board: Board
   private readonly view: View
   /** 캔버스 위에 덧그리기(편집 모드 선택 칸). s = 칸 하나의 기기 픽셀 크기, (ox, oy) = 캔버스 원점 */
   overlay: ((ctx: CanvasRenderingContext2D, s: number, ox: number, oy: number) => void) | null = null
@@ -175,11 +180,28 @@ export class Screen {
     const s = view.scale * dpr
     const ox = Math.round(view.x * dpr)
     const oy = Math.round(view.y * dpr)
+    const n = this.board.size
     ctx.fillStyle = 'rgba(0,0,0,0.45)'
-    ctx.fillRect(ox - 2 * dpr, oy - 2 * dpr, SIZE * s + 4 * dpr, SIZE * s + 4 * dpr)
+    ctx.fillRect(ox - 2 * dpr, oy - 2 * dpr, n * s + 4 * dpr, n * s + 4 * dpr)
     ctx.imageSmoothingEnabled = false
     ctx.setTransform(s, 0, 0, s, ox, oy)
     ctx.drawImage(this.board.source, 0, 0)
+    if (n <= 64 && s >= 8) {
+      // 작은 연습 캔버스는 칸 경계를 옅게 보여 준다
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.strokeStyle = 'rgba(0,0,0,0.09)'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      for (let k = 1; k < n; k++) {
+        const gx = Math.round(ox + k * s) + 0.5
+        const gy = Math.round(oy + k * s) + 0.5
+        ctx.moveTo(gx, oy)
+        ctx.lineTo(gx, oy + n * s)
+        ctx.moveTo(ox, gy)
+        ctx.lineTo(ox + n * s, gy)
+      }
+      ctx.stroke()
+    }
     if (this.overlay) {
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.overlay(ctx, s, ox, oy)
@@ -198,7 +220,9 @@ export class View {
   y = 0
   scale = 1
   min = 0.5
-  readonly max = 48
+  max = 48
+  /** 보이는 보드의 한 변 칸 수 (실제 512, 연습 16) */
+  size = SIZE
   areaW = 1
   areaH = 1
   /** 화면 맞춤 때 남기는 여백 비율(1 = 꽉 채움) */
@@ -217,13 +241,13 @@ export class View {
   }
 
   fitScale() {
-    return Math.min(this.areaW / SIZE, this.areaH / SIZE) * this.fitPad
+    return Math.min(this.areaW / this.size, this.areaH / this.size) * this.fitPad
   }
 
   fit() {
     this.scale = clamp(this.fitScale(), this.min, this.max)
-    this.x = (this.areaW - SIZE * this.scale) / 2
-    this.y = (this.areaH - SIZE * this.scale) / 2
+    this.x = (this.areaW - this.size * this.scale) / 2
+    this.y = (this.areaH - this.size * this.scale) / 2
     this.constrain()
     this.onChange()
   }
@@ -272,7 +296,7 @@ export class View {
    * - 크면: 화면 중앙은 항상 캔버스 위에 있어야 함
    */
   private constrain() {
-    const size = SIZE * this.scale
+    const size = this.size * this.scale
     this.x = constrainAxis(this.x, size, this.areaW)
     this.y = constrainAxis(this.y, size, this.areaH)
   }

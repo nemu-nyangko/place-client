@@ -1,6 +1,6 @@
 // ───────────────────────── 소개 페이지 · 체험 ─────────────────────────
 // 왼쪽 아래 "소개" → 시작 카드에서 "시작하기" →
-//   ① 10초 소개 애니메이션 → ② 16×16 가상 캔버스에 그리기 → AI 로 다듬기 →
+//   ① 10초 소개 애니메이션 → ② 실제 캔버스 화면 그대로 16×16 연습 캔버스에 그리기(튜토리얼 말풍선) → AI 로 다듬기 →
 //   ③ 서버가 고른 실제 캔버스의 빈자리에 넣고, 그 자리로 화면이 날아가 보여 준다.
 import { ApiError, tutorialRetouch, tutorialStamp, tutorialStatus } from './api'
 import { PALETTE, clamp, type Board, type View } from './board'
@@ -15,6 +15,11 @@ export interface TourDeps {
   toast: (msg: string, ms?: number) => void
   /** 다른 창·모드(편집, AI, 계정 카드 등)를 닫는다 */
   prepare: () => void
+  /** 실제 캔버스 화면을 16×16 연습 캔버스로 바꿔 그리게 한다 (main 이 구현) */
+  practice: {
+    start(art: number[], opts: { coach: boolean; onDone: (art: number[]) => void; onExit: () => void }): void
+    stop(): void
+  }
 }
 
 type Stage = 'start' | 'intro' | 'draw' | 'ai' | 'stamp'
@@ -27,14 +32,11 @@ let stage: Stage | null = null
 let art: number[] = new Array(N * N).fill(0)
 let aiArt: number[] | null = null
 let useAi = false
-let color = 3 // 검정
-let erasing = false
-const undoStack: number[][] = []
+let coached = false // 튜토리얼 말풍선은 처음 그릴 때 한 번만
 let status: { aiAvailable: boolean; stamped: boolean } = { aiAvailable: true, stamped: false }
 let mark: { x: number; y: number } | null = null
 let introRaf = 0
 
-const painted = (p: number[]) => p.reduce((n, c) => n + (c !== 0 ? 1 : 0), 0)
 const finalArt = () => (useAi && aiArt ? aiArt : art)
 
 // ───────── 단계 전환 ─────────
@@ -44,7 +46,7 @@ function show(next: Stage) {
   overlay().dataset.stage = next
   if (next !== 'intro') cancelAnimationFrame(introRaf)
   if (next === 'intro') playIntro()
-  if (next === 'draw') requestAnimationFrame(drawGrid)
+  if (next === 'draw') enterDraw()
   if (next === 'ai') enterAi()
   if (next === 'stamp') enterStamp()
 }
@@ -61,6 +63,7 @@ function open() {
 
 function close() {
   cancelAnimationFrame(introRaf)
+  d.practice.stop()
   overlay().hidden = true
   document.body.classList.remove('tour-open')
   stage = null
@@ -306,9 +309,30 @@ function mulberry(seed: number) {
   }
 }
 
-// ───────── 16×16 그림 그리기 ─────────
+// ───────── 16×16 그리기: 실제 캔버스 화면 그대로 ─────────
+function enterDraw() {
+  // 소개 창을 내리고, 캔버스 화면을 연습 캔버스로 바꾼다
+  overlay().hidden = true
+  const first = !coached
+  coached = true
+  d.practice.start(art, {
+    coach: first,
+    onDone: (next) => {
+      d.practice.stop()
+      if (next.some((c, i) => c !== art[i])) {
+        aiArt = null // 그림이 바뀌면 이전 AI 결과는 버린다
+        useAi = false
+      }
+      art = next
+      overlay().hidden = false
+      show('ai')
+    },
+    onExit: close,
+  })
+}
+
 /** 16×16 그림을 캔버스 요소 크기에 맞춰 그린다 */
-function paintArt(cv: HTMLCanvasElement, pixels: number[], grid: boolean) {
+function paintArt(cv: HTMLCanvasElement, pixels: number[]) {
   const dpr = Math.min(devicePixelRatio || 1, 2)
   const size = cv.clientWidth
   if (!size) return
@@ -323,101 +347,12 @@ function paintArt(cv: HTMLCanvasElement, pixels: number[], grid: boolean) {
     ctx.fillStyle = PALETTE[pixels[i]].hex
     ctx.fillRect(Math.floor((i % N) * cell), Math.floor(Math.floor(i / N) * cell), Math.ceil(cell), Math.ceil(cell))
   }
-  if (grid) {
-    ctx.strokeStyle = 'rgba(0,0,0,0.08)'
-    ctx.lineWidth = 1
-    for (let k = 1; k < N; k++) {
-      line(ctx, Math.round(k * cell), 0, Math.round(k * cell), size)
-      line(ctx, 0, Math.round(k * cell), size, Math.round(k * cell))
-    }
-  }
-}
-
-function drawGrid() {
-  paintArt($('tour-grid'), art, true)
-  const n = painted(art)
-  const next = $<HTMLButtonElement>('tour-to-ai')
-  next.disabled = n < MIN_CELLS
-  $('tour-count').textContent = n < MIN_CELLS ? `${MIN_CELLS - n}칸 더 칠해 주세요` : `${n}칸 칠했어요`
-  $<HTMLButtonElement>('tour-undo').disabled = undoStack.length === 0
-}
-
-function renderPalette() {
-  const el = $('tour-palette')
-  el.replaceChildren(
-    ...PALETTE.slice(0, 16).map((c, i) => {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'tour-swatch'
-      b.style.background = c.hex
-      b.title = c.name
-      b.setAttribute('aria-label', c.name)
-      b.classList.toggle('on', !erasing && i === color)
-      b.addEventListener('click', () => {
-        color = i
-        erasing = false
-        renderPalette()
-      })
-      return b
-    }),
-  )
-  $('tour-erase').classList.toggle('on', erasing)
-}
-
-function bindGrid() {
-  const cv = $<HTMLCanvasElement>('tour-grid')
-  let last: [number, number] | null = null
-  let before: number[] | null = null
-  const cellOf = (e: PointerEvent): [number, number] => {
-    const r = cv.getBoundingClientRect()
-    return [Math.floor(((e.clientX - r.left) / r.width) * N), Math.floor(((e.clientY - r.top) / r.height) * N)]
-  }
-  const paintTo = (x: number, y: number) => {
-    const [fx, fy] = last ?? [x, y]
-    const steps = Math.max(Math.abs(x - fx), Math.abs(y - fy), 1)
-    for (let i = 0; i <= steps; i++) {
-      const cx = Math.round(fx + ((x - fx) * i) / steps)
-      const cy = Math.round(fy + ((y - fy) * i) / steps)
-      if (cx >= 0 && cy >= 0 && cx < N && cy < N) art[cy * N + cx] = erasing ? 0 : color
-    }
-    last = [x, y]
-    drawGrid()
-  }
-  cv.addEventListener('pointerdown', (e) => {
-    cv.setPointerCapture(e.pointerId)
-    before = art.slice()
-    last = null
-    paintTo(...cellOf(e))
-  })
-  cv.addEventListener('pointermove', (e) => {
-    if (before) paintTo(...cellOf(e))
-  })
-  const end = () => {
-    if (before && before.some((c, i) => c !== art[i])) {
-      undoStack.push(before)
-      if (undoStack.length > 100) undoStack.shift()
-      aiArt = null // 그림이 바뀌면 이전 AI 결과는 버린다
-    }
-    before = null
-    last = null
-    drawGrid()
-  }
-  cv.addEventListener('pointerup', end)
-  cv.addEventListener('pointercancel', end)
-}
-
-function undo() {
-  const prev = undoStack.pop()
-  if (!prev) return
-  art = prev
-  aiArt = null
-  drawGrid()
 }
 
 // ───────── AI 로 다듬기 ─────────
 function enterAi() {
   requestAnimationFrame(() => {
-    paintArt($('tour-mine'), art, false)
+    paintArt($('tour-mine'), art)
     renderAiPick()
   })
   const row = $('tour-ai-row')
@@ -428,7 +363,7 @@ function enterAi() {
 
 function renderAiPick() {
   const aiCv = $<HTMLCanvasElement>('tour-ai')
-  if (aiArt) paintArt(aiCv, aiArt, false)
+  if (aiArt) paintArt(aiCv, aiArt)
   else {
     const ctx = aiCv.getContext('2d')!
     aiCv.width = aiCv.height = 1
@@ -478,7 +413,7 @@ async function runAi() {
 
 // ───────── 진짜 캔버스에 넣기 ─────────
 function enterStamp() {
-  requestAnimationFrame(() => paintArt($('tour-final'), finalArt(), false))
+  requestAnimationFrame(() => paintArt($('tour-final'), finalArt()))
   const msg = $('tour-stamp-msg')
   msg.classList.toggle('bad', status.stamped)
   msg.textContent = status.stamped ? '이미 작품을 넣었어요. 한 사람당 한 번만 넣을 수 있어요' : ''
@@ -591,7 +526,6 @@ export function initTour(deps: TourDeps) {
   $('tour-close').addEventListener('click', close)
   $('tour-go').addEventListener('click', () => show('intro'))
   $('tour-skip').addEventListener('click', () => show('draw'))
-  $('tour-to-ai').addEventListener('click', () => show('ai'))
   $('tour-back').addEventListener('click', () => show('draw'))
   $('tour-to-stamp').addEventListener('click', () => show('stamp'))
   $('tour-back2').addEventListener('click', () => show('ai'))
@@ -613,18 +547,6 @@ export function initTour(deps: TourDeps) {
     if (e.key !== 'Escape') e.stopPropagation() // 편집 단축키(Ctrl+Z 등)가 캔버스로 가지 않게
     if (e.key === 'Enter' && !e.isComposing && !$<HTMLButtonElement>('tour-stamp-go').disabled) stamp()
   })
-  $('tour-erase').addEventListener('click', () => {
-    erasing = !erasing
-    renderPalette()
-  })
-  $('tour-undo').addEventListener('click', undo)
-  $('tour-clear').addEventListener('click', () => {
-    if (!painted(art)) return
-    undoStack.push(art.slice())
-    art = new Array(N * N).fill(0)
-    aiArt = null
-    drawGrid()
-  })
   $('tour-done-close').addEventListener('click', () => {
     $('tour-done').hidden = true
     mark = null
@@ -633,16 +555,9 @@ export function initTour(deps: TourDeps) {
   window.addEventListener('keydown', (e) => {
     if (overlay().hidden) return
     if (e.key === 'Escape') return close()
-    if (stage === 'draw' && (e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
-      e.preventDefault()
-      undo()
-    }
   })
   window.addEventListener('resize', () => {
-    if (stage === 'draw') drawGrid()
-    else if (stage === 'ai') enterAi()
-    else if (stage === 'stamp') paintArt($('tour-final'), finalArt(), false)
+    if (stage === 'ai') enterAi()
+    else if (stage === 'stamp') paintArt($('tour-final'), finalArt())
   })
-  bindGrid()
-  renderPalette()
 }

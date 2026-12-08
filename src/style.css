@@ -731,6 +731,10 @@ b, strong { font-weight: 600; }
   font-weight: 500;
 }
 #tour-btn[hidden] { display: none; }
+/* 넓은 화면: 하단 패널이 가운데에만 있으니 QR·소개 버튼은 화면 맨 아래 구석으로 */
+@media (min-width: 720px) {
+  #qr-btn, #tour-btn { bottom: calc(var(--safe-bottom, 0px) + 16px); }
+}
 .mapview #tour-btn, .mapview #tour-done, .mapview #tour-mark { display: none !important; }
 
 #tour {

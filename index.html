@@ -37,8 +37,6 @@
       <div id="account-name"></div>
       <div id="account-school"></div>
       <div class="account-row"><span>계정 번호</span><b id="account-id"></b></div>
-      <button id="account-admin" type="button" hidden>관리자 메뉴</button>
-      <button id="account-mapview" type="button" hidden>지도 보기 (시연용 전체화면)</button>
       <div class="account-actions">
         <button id="account-close" type="button">닫기</button>
         <button id="account-logout" type="button">로그아웃</button>
@@ -47,10 +45,18 @@
 
     <div id="admin" hidden role="dialog" aria-label="관리자 메뉴">
       <div class="admin-head">
+        <b>관리자 메뉴</b>
+        <span class="admin-spacer"></span>
+        <button id="admin-close" type="button" aria-label="닫기">✕</button>
+      </div>
+      <div class="admin-actions">
+        <button id="admin-tour" type="button">소개 · 체험</button>
+        <button id="admin-mapview" type="button">지도 보기 (시연용 전체화면)</button>
+      </div>
+      <div class="admin-head admin-sub">
         <b>로그인한 계정</b>
         <span id="admin-summary"></span>
         <button id="admin-refresh" type="button" aria-label="새로고침">↻</button>
-        <button id="admin-close" type="button" aria-label="닫기">✕</button>
       </div>
       <input id="admin-search" type="search" placeholder="이름 또는 계정 번호로 찾기" autocomplete="off" />
       <ul id="admin-list"></ul>
@@ -58,7 +64,7 @@
     </div>
 
     <button id="qr-btn" type="button" aria-label="QR 코드 보기">QR 생성</button>
-    <button id="tour-btn" type="button" aria-label="g/place 소개와 체험" hidden>소개</button>
+    <button id="admin-btn" type="button" aria-haspopup="dialog" hidden>관리자 메뉴</button>
 
     <div id="tour" hidden role="dialog" aria-label="g/place 소개와 체험">
       <button id="tour-close" class="tour-x" type="button" aria-label="닫기">✕</button>

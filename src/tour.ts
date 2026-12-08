@@ -534,7 +534,7 @@ export function tourRender() {
 
 export function initTour(deps: TourDeps) {
   d = deps
-  $('tour-btn').addEventListener('click', open)
+  $('admin-tour').addEventListener('click', open)
   $('tour-close').addEventListener('click', close)
   $('tour-go').addEventListener('click', () => show('intro'))
   $('tour-skip').addEventListener('click', () => show('draw'))

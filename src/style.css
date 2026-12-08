@@ -190,16 +190,17 @@ b, strong { font-weight: 600; }
   color: var(--text);
   font-weight: 600;
 }
-#account-admin, #account-mapview {
-  margin-top: 4px;
-  padding: 9px 0;
+.admin-actions { display: flex; flex-direction: column; gap: 6px; }
+.admin-actions button {
+  padding: 10px 0;
   border-radius: 4px;
   border: 1px solid rgba(255, 214, 53, 0.35);
   background: rgba(255, 214, 53, 0.08);
   color: #ffd635;
   font-weight: 600;
 }
-#account-admin[hidden], #account-mapview[hidden] { display: none; }
+.admin-spacer { flex: 1; }
+.admin-sub { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
 
 /* 지도 보기(관리자 시연용): 캔버스만 화면 가득 */
 #mapview-exit { display: none; }
@@ -294,13 +295,12 @@ b, strong { font-weight: 600; }
 /* 관리자 메뉴 */
 #admin {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 56px);
-  left: 12px;
-  right: 12px;
+  bottom: calc(var(--sheet-h, 300px) + 50px);
+  left: 10px;
+  right: 10px;
   z-index: 11;
-  max-width: 460px;
-  margin-left: auto;
-  max-height: min(70dvh, 560px);
+  max-width: 420px;
+  max-height: min(560px, calc(100dvh - var(--sheet-h, 300px) - 120px));
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -313,6 +313,10 @@ b, strong { font-weight: 600; }
   animation: pop 0.15s ease-out;
 }
 #admin[hidden] { display: none; }
+/* 공간이 모자라면(폰에서 아래 패널이 클 때) 계정 목록부터 줄이고, 그래도 모자라면 메뉴 전체를 스크롤 */
+#admin { overflow-y: auto; overscroll-behavior: contain; }
+#admin > * { flex-shrink: 0; }
+#admin > #admin-list { flex-shrink: 1; }
 .admin-head { display: flex; align-items: center; gap: 8px; }
 .admin-head b { font-size: 15px; white-space: nowrap; }
 #admin-refresh { font-size: 18px; line-height: 1; }
@@ -716,26 +720,27 @@ b, strong { font-weight: 600; }
 }
 
 /* ───────── 소개 · 체험 ───────── */
-#tour-btn {
+#admin-btn {
   position: fixed;
   left: 10px;
   bottom: calc(var(--sheet-h, 300px) + 10px);
   z-index: 5;
   padding: 7px 12px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 69, 0, 0.45);
+  border: 1px solid rgba(255, 214, 53, 0.45);
   background: rgba(27, 30, 37, 0.85);
   backdrop-filter: blur(10px);
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
 }
-#tour-btn[hidden] { display: none; }
+#admin-btn[hidden] { display: none; }
 /* 넓은 화면: 하단 패널이 가운데에만 있으니 QR·소개 버튼은 화면 맨 아래 구석으로 */
 @media (min-width: 720px) {
-  #qr-btn, #tour-btn { bottom: calc(var(--safe-bottom, 0px) + 16px); }
+  #qr-btn, #admin-btn { bottom: calc(var(--safe-bottom, 0px) + 16px); }
+  #admin { bottom: calc(var(--safe-bottom, 0px) + 56px); max-height: min(560px, calc(100dvh - 140px)); }
 }
-.mapview #tour-btn, .mapview #tour-done, .mapview #tour-mark { display: none !important; }
+.mapview #admin-btn, .mapview #admin, .mapview #tour-done, .mapview #tour-mark { display: none !important; }
 
 #tour {
   position: fixed;
@@ -972,7 +977,8 @@ b, strong { font-weight: 600; }
 /* ───────── 소개 체험: 연습 캔버스 (실제 화면 그대로) ───────── */
 .practicing #topbar,
 .practicing #qr-btn,
-.practicing #tour-btn,
+.practicing #admin-btn,
+.practicing #admin,
 .practicing #zoombar,
 .practicing #notice,
 .practicing #login-cta,

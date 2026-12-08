@@ -41,6 +41,8 @@ const aiPrompt = $<HTMLInputElement>('ai-prompt')
 const aiGo = $<HTMLButtonElement>('ai-go')
 const loginCta = $<HTMLDivElement>('login-cta')
 const userChip = $<HTMLButtonElement>('user-chip')
+const adminBtn = $<HTMLButtonElement>('admin-btn')
+const adminEl = $<HTMLDivElement>('admin')
 const editToggle = $<HTMLButtonElement>('edit-toggle')
 
 // ───────────────────────── state ─────────────────────────
@@ -966,8 +968,10 @@ function renderUser() {
   userChip.textContent = member ? `${me.name ?? '회원'}${me.admin ? ' · 관리자' : ''}` : '게스트'
   userChip.classList.toggle('member', member)
   userChip.classList.toggle('admin', !!me.admin)
-  // 소개·체험은 부스(관리자 기기)에서만. 게스트가 쓰면 캔버스에 16×16 작품을 끝없이 넣을 수 있다
-  $('tour-btn').hidden = !me.admin
+  // 관리자 기능(소개·체험, 지도 보기, 계정 관리)은 왼쪽 아래 관리자 메뉴 한곳에. 소개·체험은 게스트가 쓰면
+  // 캔버스에 16×16 작품을 끝없이 넣을 수 있어 부스(관리자 기기)에서만 연다
+  adminBtn.hidden = !me.admin
+  if (!me.admin) adminEl.hidden = true
   loginCta.hidden = member || !me.loginAvailable
   aiToggle.classList.toggle('locked', !member)
   if (!member) {
@@ -1029,8 +1033,6 @@ function setAccountOpen(open: boolean) {
   $('account-school').textContent = me.grade ? `${me.grade}학년 ${me.classNum ?? '?'}반 ${me.number ?? '?'}번` : ''
   // 관리자 지정 등에 쓰는 DataGSM 계정 번호를 본인이 확인할 수 있게
   $('account-id').textContent = me.userId.replace(/^m:/, '')
-  $('account-admin').hidden = !me.admin
-  $('account-mapview').hidden = !me.admin
 }
 $<HTMLButtonElement>('account-close').addEventListener('click', () => setAccountOpen(false))
 $<HTMLButtonElement>('account-logout').addEventListener('click', () => {
@@ -1039,11 +1041,10 @@ $<HTMLButtonElement>('account-logout').addEventListener('click', () => {
 })
 document.addEventListener('pointerdown', (e) => {
   if (!accountEl.hidden && !accountEl.contains(e.target as Node) && e.target !== userChip) setAccountOpen(false)
-  if (!adminEl.hidden && !adminEl.contains(e.target as Node)) adminEl.hidden = true
+  if (!adminEl.hidden && !adminEl.contains(e.target as Node) && !adminBtn.contains(e.target as Node)) adminEl.hidden = true
 })
 
 // 관리자 메뉴: 로그인한 계정 확인 + 관리자 지정/해제
-const adminEl = $<HTMLDivElement>('admin')
 const adminList = $<HTMLUListElement>('admin-list')
 const adminSearch = $<HTMLInputElement>('admin-search')
 let adminData: AdminAccount[] = []
@@ -1141,7 +1142,11 @@ async function loadAdmin() {
   }
 }
 
-$<HTMLButtonElement>('account-admin').addEventListener('click', () => {
+adminBtn.addEventListener('click', () => {
+  if (!adminEl.hidden) {
+    adminEl.hidden = true
+    return
+  }
   setAccountOpen(false)
   adminEl.hidden = false
   adminSearch.value = ''
@@ -1250,7 +1255,12 @@ async function setMapView(on: boolean) {
   render()
 }
 
-$<HTMLButtonElement>('account-mapview').addEventListener('click', () => setMapView(true))
+$<HTMLButtonElement>('admin-mapview').addEventListener('click', () => {
+  adminEl.hidden = true
+  setMapView(true)
+})
+// 소개·체험 자체는 tour.ts 가 연다. 여기서는 메뉴만 닫는다
+$<HTMLButtonElement>('admin-tour').addEventListener('click', () => (adminEl.hidden = true))
 $<HTMLButtonElement>('mapview-exit').addEventListener('click', () => setMapView(false))
 window.addEventListener('keydown', (e) => {
   if (mapView && e.key === 'Escape') setMapView(false)

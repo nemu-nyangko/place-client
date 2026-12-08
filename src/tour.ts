@@ -3,7 +3,7 @@
 //   ① 10초 소개 애니메이션 → ② 실제 캔버스 화면 그대로 16×16 연습 캔버스에 그리기(튜토리얼 말풍선) → AI 로 다듬기 →
 //   ③ 서버가 고른 실제 캔버스의 빈자리에 넣고, 그 자리로 화면이 날아가 보여 준다.
 import { ApiError, tutorialRetouch, tutorialStamp, tutorialStatus } from './api'
-import { PALETTE, clamp, type Board, type View } from './board'
+import { PALETTE, WHITE, clamp, hexOf, type Board, type View } from './board'
 
 const N = 16
 const MIN_CELLS = 4
@@ -31,7 +31,7 @@ let d: TourDeps
 
 const overlay = () => $<HTMLDivElement>('tour')
 let stage: Stage | null = null
-let art: number[] = new Array(N * N).fill(0)
+let art: number[] = new Array(N * N).fill(WHITE)
 let aiArt: number[] | null = null
 let useAi = false
 let coached = false // 튜토리얼 말풍선은 처음 그릴 때 한 번만
@@ -57,7 +57,7 @@ function open() {
   if (!d.isAdmin()) return // 부스(관리자 기기)에서만
   d.prepare()
   // 부스에서는 다음 사람이 이어서 하므로 매번 처음부터: 그림·AI 결과·이름·튜토리얼
-  art = new Array(N * N).fill(0)
+  art = new Array(N * N).fill(WHITE)
   aiArt = null
   useAi = false
   coached = false
@@ -357,8 +357,8 @@ function paintArt(cv: HTMLCanvasElement, pixels: number[]) {
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, size, size)
   for (let i = 0; i < N * N; i++) {
-    if (!pixels[i]) continue
-    ctx.fillStyle = PALETTE[pixels[i]].hex
+    if (pixels[i] === WHITE) continue
+    ctx.fillStyle = hexOf(pixels[i])
     ctx.fillRect(Math.floor((i % N) * cell), Math.floor(Math.floor(i / N) * cell), Math.ceil(cell), Math.ceil(cell))
   }
 }
@@ -464,7 +464,7 @@ async function stamp() {
     const res = await tutorialStamp(pixels, name)
     close()
     // WS 로 곧 확정되지만 바로 보이게 먼저 그려 둔다
-    pixels.forEach((c, i) => c && d.board.set(res.x + (i % N), res.y + Math.floor(i / N), c))
+    pixels.forEach((c, i) => c !== WHITE && d.board.set(res.x + (i % N), res.y + Math.floor(i / N), c))
     await flyTo(res.x, res.y)
     mark = { x: res.x, y: res.y }
     tourRender()

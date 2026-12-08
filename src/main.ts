@@ -20,7 +20,7 @@ import {
 } from './api'
 import { initTour, tourRender } from './tour'
 import { coachActive, coachEvent, coachLayout, initCoach, startCoach, stopCoach, type CoachStep } from './coach'
-import { BASE_COLORS, Board, PALETTE, PICKER_GRAY_START, PICKER_HUES, PICKER_TONES, SIZE, Screen, View, clamp } from './board'
+import { Board, PALETTE, SIZE, Screen, View, WHITE, clamp, hexOf, rgbOf } from './board'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -48,7 +48,8 @@ const editToggle = $<HTMLButtonElement>('edit-toggle')
 // ───────────────────────── state ─────────────────────────
 let me: Me | null = null
 let selected: { x: number; y: number } | null = null
-let color = 3
+/** 지금 색 (RGB 0xRRGGBB) */
+let color = 0x000000
 let aiMode = false
 /** 편집 모드: 여러 칸을 골라 한 번에 찍기. 고를 수 있는 칸 수 = 지금 가진 픽셀 수 */
 let editMode = false
@@ -56,7 +57,7 @@ let mapView = false // 관리자 지도 보기(시연용) 중인지
 /** 소개 체험: 실제 화면 그대로 16×16 연습 캔버스에 그리는 중. 서버에는 아무것도 보내지 않는다 */
 let practice: {
   board: Board
-  undo: Uint8Array[]
+  undo: Uint32Array[]
   saved: { x: number; y: number; scale: number; selected: { x: number; y: number } | null }
   onDone: (art: number[]) => void
   onExit: () => void
@@ -447,7 +448,7 @@ editToggle.addEventListener('click', () => {
 screen.overlay = (ctx, s, ox, oy) => {
   if (!editMode || editCells.size === 0) return
   const size = Math.max(Math.round(s), 1)
-  ctx.fillStyle = PALETTE[color].hex
+  ctx.fillStyle = hexOf(color)
   for (const c of editCells.values()) ctx.fillRect(Math.round(ox + c.x * s), Math.round(oy + c.y * s), size, size)
   if (s < 5) return
   // 칸마다 검정/흰색 이중 테두리 — 어떤 배경에서도 고른 칸이 보이게
@@ -487,115 +488,227 @@ function select(x: number, y: number) {
 
 // ───────────────────────── palette ─────────────────────────
 // 컬러피커 버튼은 맨 앞(흰색 왼쪽)에 두고, 기본 16색 중 청록(9)은 빼서 16칸을 맞춘다.
-// 청록은 피커 안의 비슷한 색으로 대신 고를 수 있고, 이미 캔버스에 찍힌 청록 픽셀은 그대로 보인다.
+// 컬러피커: 색상환(각도 = 색상, 중심에서 거리 = 채도) + 밝기 막대. 고를 수 있는 색은 모든 RGB.
 const HIDDEN_BASE = 9
-const CUSTOM_KEY = 'gplace.custom'
+const CUSTOM_KEY = 'gplace.customRgb'
+const RECENT_KEY = 'gplace.recentRgb'
+const RECENT_MAX = 8
 const paletteEl = $<HTMLDivElement>('palette')
 const pickerEl = $<HTMLDivElement>('picker')
-const pickerCanvas = $<HTMLCanvasElement>('picker-grid')
+const wheelCanvas = $<HTMLCanvasElement>('picker-wheel')
+const brightEl = $<HTMLDivElement>('picker-bright')
+const brightThumb = $<HTMLSpanElement>('picker-bright-thumb')
 const pickerPreview = $<HTMLSpanElement>('picker-preview')
-const pickerLabel = $<HTMLSpanElement>('picker-label')
-const PICKER_COLS = PICKER_HUES
-const PICKER_ROWS = PICKER_TONES.length + 1 // 마지막 줄은 회색
+const pickerHex = $<HTMLInputElement>('picker-hex')
+const recentEl = $<HTMLDivElement>('picker-recent')
 
-let customColor = (() => {
+const loadStored = <T,>(key: string, fallback: T): T => {
   try {
-    const v = Number(localStorage.getItem(CUSTOM_KEY))
-    return v >= BASE_COLORS && v < PALETTE.length ? v : -1
+    const v = localStorage.getItem(key)
+    return v == null ? fallback : (JSON.parse(v) as T)
   } catch {
-    return -1
+    return fallback
   }
+}
+const store = (key: string, v: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(v))
+  } catch {
+    /* ignore */
+  }
+}
+const validRgb = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= WHITE
+
+/** 컬러피커로 마지막에 고른 색 (-1 = 아직 없음) */
+let customColor = (() => {
+  const v = loadStored<unknown>(CUSTOM_KEY, -1)
+  return validRgb(v) ? v : -1
 })()
+/** 지금 색을 컬러피커로 골랐는지 (기본색 버튼과 같은 색이어도 피커 쪽을 표시) */
+let usingPicker = false
+let recent: number[] = loadStored<unknown[]>(RECENT_KEY, []).filter(validRgb).slice(0, RECENT_MAX)
+
+/** 색상환 상태: h 0~360, s 0~1, v 0~1 */
+const hsv = { h: 0, s: 1, v: 1 }
+
+function hsvToRgb(h: number, s: number, v: number) {
+  const f = (n: number) => {
+    const k = (n + h / 60) % 6
+    return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255)
+  }
+  return (f(5) << 16) | (f(3) << 8) | f(1)
+}
+
+function setHsvFromRgb(rgb: number) {
+  const r = ((rgb >> 16) & 255) / 255
+  const g = ((rgb >> 8) & 255) / 255
+  const b = (rgb & 255) / 255
+  const max = Math.max(r, g, b)
+  const d = max - Math.min(r, g, b)
+  hsv.v = max
+  hsv.s = max ? d / max : 0
+  // 회색(채도 0)이면 색상은 그대로 둔다 → 밝기만 바꿔도 마커가 튀지 않게
+  if (d) hsv.h = (((max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) + 360) % 360
+}
 
 const pickerSwatch = document.createElement('button')
 const swatches: HTMLButtonElement[] = []
 
-function cellIndex(col: number, row: number) {
-  return row < PICKER_TONES.length ? BASE_COLORS + row * PICKER_HUES + col : PICKER_GRAY_START + col
-}
-
 function renderPalette() {
-  swatches.forEach((b, i) => b.setAttribute('aria-checked', String(i === color)))
-  const custom = color >= BASE_COLORS
-  pickerSwatch.setAttribute('aria-checked', String(custom))
+  swatches.forEach((b, i) => b.setAttribute('aria-checked', String(!usingPicker && PALETTE[i].rgb === color)))
+  pickerSwatch.setAttribute('aria-checked', String(usingPicker))
   pickerSwatch.classList.toggle('has-color', customColor >= 0)
-  pickerSwatch.style.setProperty('--custom', customColor >= 0 ? PALETTE[customColor].hex : 'transparent')
+  pickerSwatch.style.setProperty('--custom', customColor >= 0 ? hexOf(customColor) : 'transparent')
   if (!pickerEl.hidden) drawPicker()
 }
 
-function setColor(c: number) {
+function setColor(c: number, fromPicker = false) {
+  const changed = c !== color || fromPicker !== usingPicker
   color = c
-  if (c >= BASE_COLORS) {
+  usingPicker = fromPicker
+  if (fromPicker) {
     customColor = c
-    try {
-      localStorage.setItem(CUSTOM_KEY, String(c))
-    } catch {
-      /* ignore */
-    }
+    store(CUSTOM_KEY, c)
   }
   renderPalette()
   if (editMode) screen.request()
-  if (practice) coachEvent('color')
+  if (practice && changed) coachEvent('color')
+}
+
+/** 찍은 색을 최근 색 맨 앞에 (기본색은 버튼에 있으니 빼고) */
+function rememberColor(c: number) {
+  if (PALETTE.some((p, i) => i !== HIDDEN_BASE && p.rgb === c)) return
+  recent = [c, ...recent.filter((r) => r !== c)].slice(0, RECENT_MAX)
+  store(RECENT_KEY, recent)
+  if (!pickerEl.hidden) renderRecent()
 }
 
 function setPickerOpen(open: boolean) {
   pickerEl.hidden = !open
   sheet.classList.toggle('picking', open)
   pickerSwatch.setAttribute('aria-expanded', String(open))
-  if (open) drawPicker()
+  if (open) {
+    setHsvFromRgb(color)
+    renderRecent()
+    drawPicker()
+  }
   layoutSheet()
   render()
 }
 
+// 색상환(밝기 1) 이미지는 크기가 바뀔 때만 다시 만든다. 밝기는 위에 검정을 (1 - v) 만큼 덮어 표현 (HSV 의 V 와 같다)
+let wheelCache: HTMLCanvasElement | null = null
+
+function wheelImage(px: number) {
+  if (wheelCache?.width === px) return wheelCache
+  const c = document.createElement('canvas')
+  c.width = c.height = px
+  const g = c.getContext('2d')!
+  const img = g.createImageData(px, px)
+  const R = px / 2
+  for (let y = 0; y < px; y++)
+    for (let x = 0; x < px; x++) {
+      const dx = x + 0.5 - R
+      const dy = y + 0.5 - R
+      const d = Math.hypot(dx, dy)
+      if (d > R + 1) continue
+      const rgb = hsvToRgb(((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360, Math.min(d / R, 1), 1)
+      const o = (y * px + x) * 4
+      img.data[o] = rgb >> 16
+      img.data[o + 1] = (rgb >> 8) & 255
+      img.data[o + 2] = rgb & 255
+      img.data[o + 3] = Math.round(255 * Math.max(0, Math.min(1, R + 0.5 - d))) // 가장자리 부드럽게
+    }
+  g.putImageData(img, 0, 0)
+  wheelCache = c
+  return c
+}
+
 function drawPicker() {
   const dpr = devicePixelRatio || 1
-  const w = pickerCanvas.clientWidth
-  const h = pickerCanvas.clientHeight
-  if (!w || !h) return
-  pickerCanvas.width = Math.round(w * dpr)
-  pickerCanvas.height = Math.round(h * dpr)
-  const g = pickerCanvas.getContext('2d')!
-  g.setTransform(dpr, 0, 0, dpr, 0, 0)
-  const cw = w / PICKER_COLS
-  const gap = 4 // 회색 줄 앞 간격
-  const ch = (h - gap) / PICKER_ROWS
-  const rect = (col: number, row: number) => [col * cw, row * ch + (row >= PICKER_TONES.length ? gap : 0), cw, ch] as const
-  for (let row = 0; row < PICKER_ROWS; row++)
-    for (let col = 0; col < PICKER_COLS; col++) {
-      g.fillStyle = PALETTE[cellIndex(col, row)].hex
-      const [x, y, rw, rh] = rect(col, row)
-      g.fillRect(Math.floor(x), Math.floor(y), Math.ceil(rw), Math.ceil(rh))
-    }
-  if (color >= BASE_COLORS) {
-    const isGray = color >= PICKER_GRAY_START
-    const col = isGray ? color - PICKER_GRAY_START : (color - BASE_COLORS) % PICKER_HUES
-    const row = isGray ? PICKER_TONES.length : Math.floor((color - BASE_COLORS) / PICKER_HUES)
-    const [x, y, rw, rh] = rect(col, row)
-    g.lineWidth = 2
-    g.strokeStyle = '#000'
-    g.strokeRect(x - 1, y - 1, rw + 2, rh + 2)
-    g.strokeStyle = '#fff'
-    g.strokeRect(x - 3, y - 3, rw + 6, rh + 6)
-    pickerPreview.style.background = PALETTE[color].hex
-    pickerLabel.textContent = PALETTE[color].hex
-  } else {
-    pickerPreview.style.background = 'transparent'
-    pickerLabel.textContent = '색을 끌어서 골라요'
+  const size = wheelCanvas.clientWidth
+  if (!size) return
+  const px = Math.round(size * dpr)
+  if (wheelCanvas.width !== px) wheelCanvas.width = wheelCanvas.height = px
+  const g = wheelCanvas.getContext('2d')!
+  g.setTransform(1, 0, 0, 1, 0, 0)
+  g.clearRect(0, 0, px, px)
+  g.drawImage(wheelImage(px), 0, 0)
+  const R = px / 2
+  if (hsv.v < 1) {
+    g.fillStyle = `rgba(0,0,0,${1 - hsv.v})`
+    g.beginPath()
+    g.arc(R, R, R + 0.5, 0, Math.PI * 2)
+    g.fill()
   }
+  // 마커: 고른 자리의 색으로 채운 원 + 흰/검정 테두리
+  const a = (hsv.h * Math.PI) / 180
+  const mx = R + Math.cos(a) * hsv.s * R
+  const my = R + Math.sin(a) * hsv.s * R
+  const mr = 7 * dpr
+  g.fillStyle = hexOf(color)
+  g.beginPath()
+  g.arc(mx, my, mr, 0, Math.PI * 2)
+  g.fill()
+  g.lineWidth = 2.5 * dpr
+  g.strokeStyle = '#fff'
+  g.stroke()
+  g.lineWidth = 1 * dpr
+  g.strokeStyle = 'rgba(0,0,0,.55)'
+  g.beginPath()
+  g.arc(mx, my, mr + 1.75 * dpr, 0, Math.PI * 2)
+  g.stroke()
+
+  // 밝기 막대: 검정 → 지금 색상·채도의 가장 밝은 색
+  brightEl.style.setProperty('--bright-max', hexOf(hsvToRgb(hsv.h, hsv.s, 1)))
+  brightThumb.style.left = `${hsv.v * 100}%`
+  brightThumb.style.background = hexOf(color)
+  brightEl.setAttribute('aria-valuenow', String(Math.round(hsv.v * 100)))
+  pickerPreview.style.background = hexOf(color)
+  if (document.activeElement !== pickerHex) pickerHex.value = usingPicker ? hexOf(color) : ''
+  pickerHex.placeholder = '#RRGGBB'
 }
 
-function pickAt(e: PointerEvent) {
-  const r = pickerCanvas.getBoundingClientRect()
-  const col = clamp(Math.floor(((e.clientX - r.left) / r.width) * PICKER_COLS), 0, PICKER_COLS - 1)
-  const row = clamp(Math.floor(((e.clientY - r.top) / r.height) * PICKER_ROWS), 0, PICKER_ROWS - 1)
-  const c = cellIndex(col, row)
-  if (c !== color) {
-    setColor(c)
-    vibrate(3)
-  }
+function renderRecent() {
+  recentEl.replaceChildren(
+    ...recent.map((c) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'recent-swatch'
+      b.style.background = hexOf(c)
+      b.title = hexOf(c)
+      b.setAttribute('aria-label', `최근 색 ${hexOf(c)}`)
+      b.addEventListener('click', () => {
+        setHsvFromRgb(c)
+        setColor(c, true)
+        vibrate(5)
+      })
+      return b
+    }),
+  )
+  recentEl.hidden = recent.length === 0
+  $('picker-recent-label').hidden = recent.length === 0
 }
 
-PALETTE.slice(0, BASE_COLORS).forEach((c, i) => {
+function pickWheel(e: PointerEvent, first: boolean) {
+  const r = wheelCanvas.getBoundingClientRect()
+  const R = r.width / 2
+  const dx = e.clientX - r.left - R
+  const dy = e.clientY - r.top - R
+  hsv.h = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360
+  hsv.s = Math.min(Math.hypot(dx, dy) / R, 1)
+  // 검정에 가까운 상태에서 색상환을 누르면 색이 안 보이므로 밝기를 올린다
+  if (first && hsv.v < 0.1) hsv.v = 1
+  setColor(hsvToRgb(hsv.h, hsv.s, hsv.v), true)
+}
+
+function pickBright(e: PointerEvent) {
+  const r = brightEl.getBoundingClientRect()
+  hsv.v = clamp((e.clientX - r.left) / r.width, 0, 1)
+  setColor(hsvToRgb(hsv.h, hsv.s, hsv.v), true)
+}
+
+PALETTE.forEach((c, i) => {
   if (i === 0) {
     pickerSwatch.type = 'button'
     pickerSwatch.className = 'swatch picker-swatch'
@@ -605,10 +718,12 @@ PALETTE.slice(0, BASE_COLORS).forEach((c, i) => {
     pickerSwatch.addEventListener('click', () => {
       vibrate(5)
       if (pickerEl.hidden) {
-        if (customColor >= 0) setColor(customColor)
+        if (customColor >= 0) setColor(customColor, true)
         setPickerOpen(true)
-      } else if (color < BASE_COLORS && customColor >= 0) {
-        setColor(customColor)
+      } else if (!usingPicker && customColor >= 0) {
+        setColor(customColor, true)
+        setHsvFromRgb(customColor)
+        drawPicker()
       } else {
         setPickerOpen(false)
       }
@@ -624,7 +739,7 @@ PALETTE.slice(0, BASE_COLORS).forEach((c, i) => {
   b.setAttribute('role', 'radio')
   b.setAttribute('aria-label', c.name)
   b.addEventListener('click', () => {
-    setColor(i)
+    setColor(c.rgb)
     if (!pickerEl.hidden) setPickerOpen(false)
     vibrate(5)
   })
@@ -632,13 +747,38 @@ PALETTE.slice(0, BASE_COLORS).forEach((c, i) => {
   paletteEl.appendChild(b)
 })
 
-pickerCanvas.addEventListener('pointerdown', (e) => {
-  pickerCanvas.setPointerCapture(e.pointerId)
-  pickAt(e)
+wheelCanvas.addEventListener('pointerdown', (e) => {
+  wheelCanvas.setPointerCapture(e.pointerId)
+  vibrate(3)
+  pickWheel(e, true)
 })
-pickerCanvas.addEventListener('pointermove', (e) => {
-  if (pickerCanvas.hasPointerCapture(e.pointerId)) pickAt(e)
+wheelCanvas.addEventListener('pointermove', (e) => {
+  if (wheelCanvas.hasPointerCapture(e.pointerId)) pickWheel(e, false)
 })
+brightEl.addEventListener('pointerdown', (e) => {
+  brightEl.setPointerCapture(e.pointerId)
+  pickBright(e)
+})
+brightEl.addEventListener('pointermove', (e) => {
+  if (brightEl.hasPointerCapture(e.pointerId)) pickBright(e)
+})
+brightEl.addEventListener('keydown', (e) => {
+  const step = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 0.05 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -0.05 : 0
+  if (!step) return
+  e.preventDefault()
+  hsv.v = clamp(hsv.v + step, 0, 1)
+  setColor(hsvToRgb(hsv.h, hsv.s, hsv.v), true)
+})
+pickerHex.addEventListener('input', () => {
+  const c = rgbOf(pickerHex.value)
+  if (c == null || pickerHex.value.replace('#', '').length < 6) return
+  setHsvFromRgb(c)
+  setColor(c, true)
+})
+pickerHex.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') pickerHex.blur()
+})
+pickerHex.addEventListener('blur', () => drawPicker())
 $<HTMLButtonElement>('picker-done').addEventListener('click', () => setPickerOpen(false))
 renderPalette()
 
@@ -773,6 +913,7 @@ async function placeMany() {
   try {
     const res = await placePixels(cells, chosen)
     applyStock(res)
+    rememberColor(chosen)
     if (res.placed < cells.length) {
       revertFrom(res.placed)
       toast(`픽셀이 모자라 ${res.placed}칸만 찍었어요`)
@@ -802,6 +943,7 @@ placeBtn.addEventListener('click', async () => {
   vibrate(12)
   try {
     applyStock(await placePixel(x, y, chosen))
+    rememberColor(chosen)
     $('pixel-owner').textContent = `${me?.type === 'MEMBER' ? me.name : '👤 게스트'} · 방금`
     if (me?.type === 'GUEST' && stock.n === 0) showLoginNudge()
   } catch (e) {
@@ -907,7 +1049,7 @@ async function resync() {
   buffering = true
   buffered = []
   try {
-    board.load(await fetchCanvas())
+    board.loadRGB(await fetchCanvas())
     snapshotLoaded = true
   } catch {
     toast('캔버스를 불러오지 못했어요')
@@ -938,7 +1080,7 @@ function connect() {
       return
     }
     const buf = e.data as ArrayBuffer
-    if (new Uint8Array(buf)[0] !== 1) return
+    if (new Uint8Array(buf)[0] !== 2) return // 0x02 = RGB 픽셀 변경분
     if (buffering) buffered.push(buf)
     else board.applyPacked(new DataView(buf), 1)
   }
@@ -1393,6 +1535,7 @@ function practicePlace(cells: { x: number; y: number }[]) {
   practice.undo.push(practice.board.pixels.slice())
   if (practice.undo.length > 100) practice.undo.shift()
   for (const c of cells) practice.board.set(c.x, c.y, color)
+  rememberColor(color)
   vibrate(12)
   if (editMode) {
     editCells.clear()
@@ -1410,14 +1553,14 @@ function practicePlace(cells: { x: number; y: number }[]) {
 function practiceUndo() {
   const prev = practice?.undo.pop()
   if (!practice || !prev) return
-  practice.board.load(prev)
+  practice.board.restore(prev)
   vibrate(5)
   renderPracticeBar()
 }
 
 function renderPracticeBar() {
   if (!practice) return
-  const n = practiceArt().filter((c) => c !== 0).length
+  const n = practiceArt().filter((c) => c !== WHITE).length
   $('practice-count').textContent = n < PRACTICE_MIN ? `${PRACTICE_MIN - n}칸 더 칠해 주세요` : `${n}칸 칠했어요`
   $<HTMLButtonElement>('practice-done').disabled = n < PRACTICE_MIN
   $<HTMLButtonElement>('practice-undo').disabled = practice.undo.length === 0
@@ -1471,7 +1614,7 @@ function startPractice(art: number[], opts: { coach: boolean; onDone: (art: numb
   if (aiMode) aiToggle.click()
   if (!pickerEl.hidden) setPickerOpen(false)
   const pb = new Board(PRACTICE_N)
-  art.forEach((c, i) => c && pb.set(i % PRACTICE_N, Math.floor(i / PRACTICE_N), c))
+  art.forEach((c, i) => c !== WHITE && pb.set(i % PRACTICE_N, Math.floor(i / PRACTICE_N), c))
   pb.onDirty = () => screen.request()
   practice = { board: pb, undo: [], saved: { x: view.x, y: view.y, scale: view.scale, selected }, onDone: opts.onDone, onExit: opts.onExit }
   selected = null

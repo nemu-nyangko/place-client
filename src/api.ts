@@ -96,27 +96,29 @@ export async function ensureSession(): Promise<Me> {
 
 export const fetchMe = () => request<Me>('/api/auth/me')
 
+/** 칸마다 R, G, B 3바이트 */
 export async function fetchCanvas(): Promise<Uint8Array> {
-  const res = await fetch(API_BASE + '/api/canvas', { cache: 'no-store' })
+  const res = await fetch(API_BASE + '/api/canvas/rgb', { cache: 'no-store' })
   if (!res.ok) throw new Error('canvas ' + res.status)
   return new Uint8Array(await res.arrayBuffer())
 }
 
-export const placePixel = (x: number, y: number, color: number) =>
+/** [rgb] = 0xRRGGBB */
+export const placePixel = (x: number, y: number, rgb: number) =>
   request<StockInfo & { status: string }>('/api/canvas/pixel', {
     method: 'POST',
-    body: JSON.stringify({ x, y, color }),
+    body: JSON.stringify({ x, y, rgb }),
   })
 
 /** 편집 모드: 같은 색으로 여러 칸을 한 번에. 스톡이 모자라면 앞에서부터 placed 칸만 찍힌다 */
-export const placePixels = (cells: { x: number; y: number }[], color: number) =>
+export const placePixels = (cells: { x: number; y: number }[], rgb: number) =>
   request<StockInfo & { status: string; placed: number; requested: number }>('/api/canvas/pixels', {
     method: 'POST',
-    body: JSON.stringify({ pixels: cells.map(({ x, y }) => ({ x, y })), color }),
+    body: JSON.stringify({ pixels: cells.map(({ x, y }) => ({ x, y })), rgb }),
   })
 
 export const pixelInfo = (x: number, y: number) =>
-  request<{ name: string | null; member: boolean | null; placedAt: number | null; color: number }>(
+  request<{ name: string | null; member: boolean | null; placedAt: number | null; rgb: number; hex: string }>(
     `/api/canvas/pixel?x=${x}&y=${y}`,
   )
 

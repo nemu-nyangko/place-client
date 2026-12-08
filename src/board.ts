@@ -1,8 +1,19 @@
 export const SIZE = 512
 
-/** 팔레트 버튼으로 보이는 기본 16색 (0~15) */
-export const BASE_COLORS = 16
-const BASE: { name: string; hex: string }[] = [
+/** 색은 RGB 정수(0xRRGGBB). 빈 칸 = 흰색 */
+export const WHITE = 0xffffff
+
+export const hexOf = (rgb: number) => '#' + (rgb & WHITE).toString(16).toUpperCase().padStart(6, '0')
+
+/** "#RRGGBB" / "RRGGBB" / "#RGB" → RGB, 형식이 틀리면 null */
+export function rgbOf(hex: string): number | null {
+  let s = hex.trim().replace(/^#/, '')
+  if (/^[0-9a-f]{3}$/i.test(s)) s = s.replace(/./g, (c) => c + c)
+  return /^[0-9a-f]{6}$/i.test(s) ? parseInt(s, 16) : null
+}
+
+/** 팔레트 버튼으로 보이는 기본 16색 (소개 애니메이션은 이 번호를 쓴다) */
+export const PALETTE: { name: string; hex: string; rgb: number }[] = [
   { name: '흰색', hex: '#FFFFFF' },
   { name: '밝은 회색', hex: '#D4D7D9' },
   { name: '어두운 회색', hex: '#898D90' },
@@ -19,57 +30,21 @@ const BASE: { name: string; hex: string }[] = [
   { name: '보라', hex: '#811E9F' },
   { name: '분홍', hex: '#FF99AA' },
   { name: '갈색', hex: '#6D482F' },
-]
-
-/** 컬러피커: 24색상 × 9톤(16~231) + 회색 24단계(232~255). 서버 Palette.kt 와 같은 공식 */
-export const PICKER_HUES = 24
-export const PICKER_TONES = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.22, 0.14]
-export const PICKER_GRAY_START = BASE_COLORS + PICKER_HUES * PICKER_TONES.length
-
-const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0')
-const toHex = (r: number, g: number, b: number) => `#${hex2(r)}${hex2(g)}${hex2(b)}`
-
-function hsl(h: number, s: number, l: number) {
-  const c = (1 - Math.abs(2 * l - 1)) * s
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
-  const m = l - c / 2
-  const [r, g, b] =
-    h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]
-  return toHex(Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255))
-}
-
-/** 색상 인덱스(0~255) → 색. 픽셀은 1바이트 인덱스로 저장·전송된다 */
-export const PALETTE: { name: string; hex: string }[] = [
-  ...BASE,
-  ...PICKER_TONES.flatMap((l, t) =>
-    Array.from({ length: PICKER_HUES }, (_, h) => ({ name: `색상 ${h * 15}° · 톤 ${t + 1}`, hex: hsl(h * 15, 0.85, l) })),
-  ),
-  ...Array.from({ length: 24 }, (_, i) => {
-    const v = Math.round((255 * (24 - i)) / 25)
-    return { name: `회색 ${i + 1}`, hex: toHex(v, v, v) }
-  }),
-]
+].map((c) => ({ ...c, rgb: parseInt(c.hex.slice(1), 16) }))
 
 // ImageData 는 RGBA 바이트 순서 → little-endian Uint32 로는 ABGR
-const RGBA32 = new Uint32Array(
-  PALETTE.map(({ hex }) => {
-    const n = parseInt(hex.slice(1), 16)
-    const r = (n >> 16) & 255
-    const g = (n >> 8) & 255
-    const b = n & 255
-    return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0
-  }),
-)
+const abgr = (rgb: number) => ((255 << 24) | ((rgb & 255) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 255)) >>> 0
 
 /**
- * 512×512 색상 인덱스 버퍼.
+ * 512×512 RGB 버퍼.
  * 실제 픽셀은 화면에 붙지 않은 512×512 오프스크린 캔버스에 두고,
  * 화면 표시는 [Screen] 이 기기 해상도(devicePixelRatio)에 맞춰 직접 확대해 그린다.
  * (CSS transform 으로 512px 캔버스를 키우면 모바일에서 레이어가 비트맵째 늘어나 흐려진다)
  */
 export class Board {
   readonly size: number
-  readonly pixels: Uint8Array
+  /** 칸마다 RGB(0xRRGGBB), 행 우선 */
+  readonly pixels: Uint32Array
   readonly source: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly image: ImageData
@@ -80,30 +55,39 @@ export class Board {
   /** [size] 는 실제 캔버스면 512, 소개 체험의 연습 캔버스면 16 */
   constructor(size = SIZE) {
     this.size = size
-    this.pixels = new Uint8Array(size * size)
+    this.pixels = new Uint32Array(size * size).fill(WHITE)
     this.source = document.createElement('canvas')
     this.source.width = size
     this.source.height = size
     this.ctx = this.source.getContext('2d', { alpha: false })!
     this.image = this.ctx.createImageData(size, size)
     this.rgba = new Uint32Array(this.image.data.buffer)
-    this.rgba.fill(RGBA32[0])
+    this.rgba.fill(abgr(WHITE))
   }
 
-  load(snapshot: Uint8Array) {
-    const n = Math.min(snapshot.length, this.pixels.length)
+  /** 서버 스냅샷: 칸마다 R, G, B 3바이트 */
+  loadRGB(bytes: Uint8Array) {
+    const n = Math.min(Math.floor(bytes.length / 3), this.pixels.length)
     for (let i = 0; i < n; i++) {
-      const c = snapshot[i]
+      const o = i * 3
+      const c = (bytes[o] << 16) | (bytes[o + 1] << 8) | bytes[o + 2]
       this.pixels[i] = c
-      this.rgba[i] = RGBA32[c]
+      this.rgba[i] = abgr(c)
     }
     this.markDirty()
   }
 
-  set(x: number, y: number, color: number) {
+  /** [pixels] 사본으로 되돌리기 (연습 보드 되돌리기) */
+  restore(pixels: Uint32Array) {
+    this.pixels.set(pixels)
+    for (let i = 0; i < pixels.length; i++) this.rgba[i] = abgr(pixels[i])
+    this.markDirty()
+  }
+
+  set(x: number, y: number, rgb: number) {
     const i = y * this.size + x
-    this.pixels[i] = color
-    this.rgba[i] = RGBA32[color & 255]
+    this.pixels[i] = rgb & WHITE
+    this.rgba[i] = abgr(rgb)
     this.markDirty()
   }
 
@@ -111,12 +95,12 @@ export class Board {
     return this.pixels[y * this.size + x]
   }
 
-  /** 서버 바이너리 프레임: N × (x:u16, y:u16, color:u8) */
+  /** 서버 바이너리 프레임(0x02): N × (x:u16, y:u16, r:u8, g:u8, b:u8) */
   applyPacked(view: DataView, offset: number) {
-    for (let i = offset; i + 5 <= view.byteLength; i += 5) {
+    for (let i = offset; i + 7 <= view.byteLength; i += 7) {
       const x = view.getUint16(i)
       const y = view.getUint16(i + 2)
-      const c = view.getUint8(i + 4)
+      const c = (view.getUint8(i + 4) << 16) | (view.getUint8(i + 5) << 8) | view.getUint8(i + 6)
       if (x < this.size && y < this.size) this.set(x, y, c)
     }
   }

@@ -279,7 +279,7 @@ function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number, label: 
   ctx.closePath()
   ctx.fill()
   ctx.stroke()
-  ctx.font = '700 11px system-ui, sans-serif'
+  ctx.font = '600 11px "Pretendard Variable", Pretendard, system-ui, sans-serif'
   const w = ctx.measureText(label).width + 10
   ctx.fillStyle = '#ff4500'
   ctx.beginPath()
